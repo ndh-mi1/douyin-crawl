@@ -1,0 +1,27 @@
+# Pinned dependency set for reproducible installs (Windows / Python 3.11+).
+# Generated 2026-08-26 from a working machine running the MVP pipeline tests.
+# Prefer this file for identical environments; use requirements.txt for looser installs.
+#
+#   pip install -r requirements.lock
+#
+# Note: UI stack (Phase 10) included below.
+
+argostranslate==1.11.0
+av==18.1.0
+comtypes==1.4.16
+ctranslate2==4.8.1
+fastapi==0.141.1
+faster-whisper==1.2.1
+huggingface_hub==1.28.0
+numpy==2.5.2
+onnxruntime==1.29.0
+pytest==9.1.1
+python-multipart==0.0.32
+pyttsx3==2.99
+pywin32==312
+sentencepiece==0.2.2
+stanza==1.10.1
+starlette==1.6.0
+tokenizers==0.23.1
+tqdm==4.70.0
+uvicorn==0.52.4

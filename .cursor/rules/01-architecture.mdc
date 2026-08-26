@@ -1,0 +1,31 @@
+---
+description: Modular pipeline architecture and stage boundaries
+alwaysApply: true
+---
+
+# Architecture
+
+## Pipeline stages
+
+`INPUT → VIDEO SOURCE → AUDIO → ASR → TRANSLATION → SUBTITLE → TTS → AUDIO MIX → RENDER → OUTPUT`
+
+See `docs/ARCHITECTURE.md` for contracts.
+
+## Separation of concerns
+
+| Area | Owns |
+|------|------|
+| Input / `VideoSource` | Obtain local video path only |
+| ASR | Timed source-language segments |
+| Translation | Fill `translation`; keep `start`/`end`/`text` |
+| TTS | Vietnamese audio from translations |
+| Subtitles | ASS/SRT from translations + timestamps |
+| Renderer / mixer | FFmpeg mux, burn-in, dub mix |
+| Pipeline | Orchestration + job dirs/JSON — no DB |
+
+## Boundaries
+
+- Core pipeline consumes **local paths / typed segments**, not a concrete downloader
+- Preserve timestamps across stages; never translate the whole transcript as one string
+- Pass data via clear structures (e.g. `TranscriptSegment`); avoid hidden globals
+- Optional URL source is a separate `VideoSource` implementation (Phase 11), not pipeline internals

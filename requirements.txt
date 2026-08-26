@@ -1,0 +1,31 @@
+# MVP dependencies (install after FFmpeg is available on PATH).
+# For a pinned, reproducible set use: pip install -r requirements.lock
+
+# Speech-to-text (Phase 3+)
+faster-whisper>=1.0.0
+
+# Offline translation (Phase 4+) — still available via TRANSLATE_BACKEND=argos
+argostranslate>=1.9.0
+
+# Free online translation (default MyMemory / optional Google via deep-translator)
+deep-translator>=1.11.0
+
+# Neural TTS via Microsoft Edge (free; needs network). Default VI male voice.
+edge-tts>=6.1.0
+
+# Local TTS via Windows SAPI / other OS backends (Phase 6+)
+pyttsx3>=2.90
+
+# Optional offline neural TTS (Vietnamese Piper voices under models/piper/)
+piper-tts>=1.2.0
+
+# Vocal / music separation for keep-music dubbing
+demucs>=4.0.0
+
+# Optional local web UI (Phase 10+)
+fastapi>=0.110.0
+uvicorn>=0.27.0
+python-multipart>=0.0.9
+
+# Tests
+pytest>=8.0.0

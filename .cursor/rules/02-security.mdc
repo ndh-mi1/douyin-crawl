@@ -1,0 +1,33 @@
+---
+description: Security constraints for agents working in this repo
+alwaysApply: true
+---
+
+# Security
+
+Read `docs/SECURITY.md` when changing network, subprocess, or deps.
+
+## Reference repositories
+
+- Static-analysis-first; never blindly copy
+- Never execute downloaded/reference code
+- Never auto-install a reference repo
+- Implement independently unless a dependency is explicitly reviewed and adopted
+- `Caoboi1/douyin-vi-pipeline`: **no clone / no run**; only files marked SAFE TO STUDY in `docs/REFERENCE_AUDIT.md`
+
+## Forbidden
+
+- Credential harvesting; browser/SSH/wallet scraping
+- Access-control, CAPTCHA, DRM, or anti-bot bypass
+- Running as Administrator by default
+- Committing secrets; logging API keys
+- Download-then-execute chains for arbitrary binaries/scripts
+
+## Required discipline
+
+- External network access needs an explicit reason + docs update (`SECURITY.md` / `DECISIONS.md`)
+- **Free network MT/TTS is allowed** when it improves output quality (documented); **paid** APIs stay blocked as MVP requirement
+- API keys (if ever needed) only via environment variables
+- Audit every `subprocess` call; prefer argv lists; avoid `shell=True`
+- Audit downloaded binaries/models; minimize dependencies
+- Prefer quality-first free stack; document any new network endpoint in `DECISIONS.md` + `SECURITY.md`

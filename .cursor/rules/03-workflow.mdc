@@ -1,0 +1,29 @@
+---
+description: Development workflow and project memory updates
+alwaysApply: true
+---
+
+# Workflow
+
+## Every task
+
+1. Read relevant `docs/` + rules
+2. Inspect existing implementation
+3. Plan before large changes
+4. Make the smallest safe change
+5. Run relevant tests
+6. Fix failures
+7. Update `docs/PROGRESS.md`
+8. Update `docs/TODO.md`
+9. Update `docs/DECISIONS.md` when an architectural decision changes
+10. Never pretend tests passed if they were not run
+
+## Large tasks
+
+- Create/update the plan first (`PROJECT_PLAN.md` / task plan)
+- Implement incrementally by phase
+- Verify after every phase before continuing
+
+## Memory rule
+
+`docs/` + `.cursor/rules/` are persistent project state. Chat is not the source of truth. On security assumption changes, update `docs/SECURITY.md`. On architecture changes, update `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.

@@ -1,0 +1,19 @@
+---
+description: Python style and safety conventions for this repo
+globs: "**/*.py"
+alwaysApply: false
+---
+
+# Python
+
+- Target **Python 3.11+**; use type hints
+- Prefer `pathlib.Path` over string paths
+- Use `@dataclass` (or equivalent) for segment/job models
+- Keep modules small; one stage ≈ one module under `core/`
+- Use meaningful exception classes (`core/errors.py`); include stage + reason
+- Prefer **logging** over ad-hoc prints for pipeline stages (CLI progress lines OK if clear)
+- No unnecessary global mutable state; load heavy models once per process via explicit holders
+- Avoid giant files; split rather than grow endlessly
+- `subprocess`: argument **lists**; no `shell=True` unless explicitly justified in code comment + `SECURITY.md`
+- Validate external inputs (paths, extensions, sizes) before processing
+- Do not silently overwrite unrelated files; create parent dirs when needed
