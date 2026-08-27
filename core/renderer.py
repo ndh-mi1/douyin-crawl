@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import config
+from core.audio_mix import aac_output_args, build_dub_mix_filter
 from core.errors import RenderError, VideoInputError
 from core.ffmpeg_utils import require_ffmpeg
 
@@ -175,11 +176,7 @@ def render_subtitle(
 
     if mix_with_original and dub is not None:
         vgraph = _video_graph_to_vout(subtitle)
-        agraph = (
-            f"[0:a]volume={ovol}[a0];"
-            f"[1:a]volume={dvol}[a1];"
-            f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
-        )
+        agraph = build_dub_mix_filter(ovol, dvol)
         cmd.extend(
             [
                 "-filter_complex",
@@ -198,6 +195,7 @@ def render_subtitle(
                 "+faststart",
                 "-c:a",
                 acodec,
+                *aac_output_args(),
                 "-shortest",
             ]
         )
@@ -221,11 +219,11 @@ def render_subtitle(
         if filter_flag == "-filter_complex":
             cmd.extend(["-map", "[vout]"])
             if dub is not None:
-                cmd.extend(["-map", "1:a:0", "-c:a", acodec, "-shortest"])
+                cmd.extend(["-map", "1:a:0", "-c:a", acodec, *aac_output_args(), "-shortest"])
             elif copy_audio:
                 cmd.extend(["-map", "0:a?", "-c:a", "copy"])
             else:
-                cmd.extend(["-map", "0:a?", "-c:a", acodec])
+                cmd.extend(["-map", "0:a?", "-c:a", acodec, *aac_output_args()])
         else:
             if dub is not None:
                 cmd.extend(
@@ -236,6 +234,7 @@ def render_subtitle(
                         "1:a:0",
                         "-c:a",
                         acodec,
+                        *aac_output_args(),
                         "-shortest",
                     ]
                 )

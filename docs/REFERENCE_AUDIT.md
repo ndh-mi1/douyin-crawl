@@ -43,7 +43,7 @@ No `.exe`, no install hooks, no GitHub Actions observed in root listing.
 |---------|----------|-------|
 | Sends transcript text to **Google Gemini** | HIGH *(privacy / not local-first)* | `GOOGLE_API_KEY` + `generate_content` |
 | **edge-tts** calls Microsoft online TTS | MEDIUM | Network TTS; conflicts with offline MVP preference |
-| **yt-dlp** Douyin URL download default | MEDIUM–HIGH *(policy)* | Conflicts with our “no bypass / authorized content / local-first MVP first” rules |
+| **yt-dlp** Douyin URL download | MEDIUM *(ops/ToS)* | **Allowed as reviewed strategy candidate** for mandatory Douyin Source (2026-08-27); still implement in-tree wrappers — do not clone reference repo |
 | Unpinned deps + `requests` declared | LOW–MEDIUM | Supply-chain / unused surface |
 | New low-traffic repo, no LICENSE file | LOW | Trust / provenance weaker |
 | README vs code mismatch (Claude vs Gemini) | INFO | Docs unreliable |
@@ -77,7 +77,7 @@ No `.exe`, no install hooks, no GitHub Actions observed in root listing.
 | File / behavior | Reason |
 |-----------------|--------|
 | Entire `main.py` as drop-in | Cloud Gemini + yt-dlp + edge-tts + policy conflicts |
-| `download_video()` / yt-dlp Douyin path | Optional Phase 11 only, constrained; not MVP core |
+| `download_video()` / yt-dlp Douyin path | Study for Phase 13 Douyin Source strategies; reimplement — do not paste |
 | Gemini / any cloud MT path | Violates local-first MVP unless explicitly decided later |
 | `edge-tts` as required path | Network; document if ever optional |
 | `.env.example` / real API keys | Never copy secrets; placeholders only |

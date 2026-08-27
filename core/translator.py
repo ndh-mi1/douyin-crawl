@@ -254,6 +254,36 @@ class OnlineTranslator(BaseTranslator):
         ) from last_exc
 
 
+class CascadeTranslator(BaseTranslator):
+    """Try multiple translators in order until one succeeds."""
+
+    def __init__(self, backends: list[BaseTranslator]) -> None:
+        if not backends:
+            raise TranslationError("CascadeTranslator requires at least one backend")
+        self.backends = list(backends)
+
+    def translate(self, text: str) -> str:
+        if text is None:
+            return ""
+        stripped = text.strip()
+        if not stripped:
+            return ""
+        last_exc: Exception | None = None
+        for engine in self.backends:
+            try:
+                return engine.translate(stripped)
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                logger.warning(
+                    "Cascade MT backend %s failed (%s); trying next.",
+                    type(engine).__name__,
+                    exc,
+                )
+        raise TranslationError(
+            f"All cascade MT backends failed: {last_exc}"
+        ) from last_exc
+
+
 def resolve_translator(
     source_lang: str | None = None,
     target_lang: str | None = None,
@@ -262,11 +292,11 @@ def resolve_translator(
     Build the configured translator.
 
     ``TRANSLATE_BACKEND``:
-    - ``mymemory`` / ``google``: online only
+    - ``mymemory`` / ``google``: online only (google still falls back to mymemory)
     - ``argos``: offline only
-    - ``auto`` / default ``google``: try google → mymemory → argos
+    - ``auto`` (default): try google → mymemory → argos (per cue via cascade)
     """
-    backend = (getattr(config, "TRANSLATE_BACKEND", "mymemory") or "mymemory").strip().lower()
+    backend = (getattr(config, "TRANSLATE_BACKEND", "auto") or "auto").strip().lower()
     if backend in {"argos", "offline"}:
         return ArgosTranslator(source_lang, target_lang)
 
@@ -276,21 +306,31 @@ def resolve_translator(
     elif backend in {"google", "gt"}:
         preferred = ["google", "mymemory"]
     else:
+        # auto / unknown → Google first (usually better), then MyMemory.
         preferred = ["google", "mymemory"]
 
+    online_backends: list[BaseTranslator] = []
     for provider in preferred:
         try:
             online = OnlineTranslator(
                 source_lang, target_lang, provider=provider
             )
+            # Probe with a short phrase so we skip dead providers early.
             online.translate("你好")
-            return online
+            online_backends.append(online)
+            logger.info("MT provider available: %s", provider)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "Online provider %s failed (%s); trying next.",
+                "Online provider %s unavailable (%s); skipping.",
                 provider,
                 exc,
             )
+
+    if len(online_backends) == 1:
+        return online_backends[0]
+    if len(online_backends) > 1:
+        return CascadeTranslator(online_backends)
+
     logger.warning("All online MT providers failed; falling back to Argos.")
     return ArgosTranslator(source_lang, target_lang)
 
@@ -354,7 +394,7 @@ def translate_segments(
     )
     glossary = load_glossary()
     # Online MT mangles mid-sentence mask tokens; translate raw ZH then polish.
-    use_mask = not isinstance(engine, OnlineTranslator)
+    use_mask = not isinstance(engine, (OnlineTranslator, CascadeTranslator))
     cache: dict[str, str] = {}
     translations: list[str | None] = [None] * len(segments)
 
@@ -371,6 +411,19 @@ def translate_segments(
             restored = restore_glossary(raw, placeholders) if placeholders else raw
             cache[cache_key] = polish_translation(restored, zh_raw, glossary)
         return cache[cache_key]
+
+    def with_prev_context(index: int, text: str) -> str:
+        """One-line prior cue for online MT (per-cue mode only)."""
+        if limit > 0 or index <= 0:
+            return text
+        if not isinstance(engine, (OnlineTranslator, CascadeTranslator)):
+            return text
+        prev_vi = translations[index - 1]
+        prev_zh = normalize_transcript_text(segments[index - 1].text)
+        if not prev_vi or not prev_zh:
+            return text
+        ctx = f"上文：{prev_zh[:40]}（{prev_vi[:56]}）"
+        return f"{ctx}\n{text}"
 
     for batch in _chunk_indices(segments, limit):
         prepared = [
@@ -389,7 +442,8 @@ def translate_segments(
 
         if len(pairs) == 1:
             only_i, only_text, only_ph, only_zh = pairs[0]
-            translations[only_i] = cached_translate(only_text, only_ph, only_zh)
+            ctx_text = with_prev_context(only_i, only_text)
+            translations[only_i] = cached_translate(ctx_text, only_ph, only_zh)
             continue
 
         indices = [i for i, _, _, _ in pairs]
@@ -408,7 +462,8 @@ def translate_segments(
                 len(pairs),
             )
             for i, piece, ph, zh in pairs:
-                translations[i] = cached_translate(piece, ph, zh)
+                ctx_piece = with_prev_context(i, piece)
+                translations[i] = cached_translate(ctx_piece, ph, zh)
         else:
             for (i, _piece, _ph, zh), part in zip(pairs, split, strict=True):
                 translations[i] = polish_translation(part, zh, glossary)

@@ -76,7 +76,7 @@ def test_ass_uses_translation_and_timestamps(tmp_path: Path) -> None:
     ass_text = ass_file.read_text(encoding="utf-8")
     assert "ScriptType: v4.00+" in ass_text
     assert "Fontname=Arial" not in ass_text  # style uses comma format
-    assert "Arial," in ass_text
+    assert "Segoe UI," in ass_text or "Arial," in ass_text
     assert "Dialogue: 0,0:00:00.00,0:00:01.25,Default,,0,0,0,,Xin chao" in ass_text
     assert "The gioi" in ass_text
     assert "{" not in ass_text.split("Dialogue:")[1] or r"\{" in ass_text

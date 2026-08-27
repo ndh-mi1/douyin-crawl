@@ -104,3 +104,55 @@ def get_media_duration(path: str | Path) -> float:
     if duration < 0:
         raise FFmpegError(f"ffprobe returned negative duration: {duration}")
     return duration
+
+
+def get_video_dimensions(path: str | Path) -> tuple[int, int]:
+    """Return (width, height) in pixels via ffprobe."""
+    media = Path(path).expanduser()
+    if not media.is_file():
+        raise FFmpegError(f"Media file not found for dimension probe: {media}")
+    ffprobe = find_ffprobe()
+    cmd = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0:s=x",
+        str(media.resolve()),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+            shell=False,
+        )
+    except OSError as exc:
+        raise FFmpegError(f"Unable to execute ffprobe: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise FFmpegError("ffprobe dimension probe timed out.") from exc
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise FFmpegError(
+            f"ffprobe failed for '{media}' (exit {result.returncode})."
+            + (f" Detail: {detail}" if detail else "")
+        )
+    raw = (result.stdout or "").strip()
+    if "x" not in raw:
+        raise FFmpegError(f"ffprobe returned unexpected dimensions: {raw!r}")
+    w_str, h_str = raw.split("x", 1)
+    try:
+        width = int(w_str)
+        height = int(h_str)
+    except ValueError as exc:
+        raise FFmpegError(f"ffprobe returned non-integer dimensions: {raw!r}") from exc
+    if width <= 0 or height <= 0:
+        raise FFmpegError(f"ffprobe returned invalid dimensions: {width}x{height}")
+    return width, height

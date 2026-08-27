@@ -11,6 +11,24 @@ Format for new entries:
 
 ---
 
+## 2026-08-27 — Audio mix polish (sidechain duck + AAC)
+
+- **Decision:** Shared `core/audio_mix.build_dub_mix_filter`: high-pass bed, compress TTS, **sidechain duck** music under speech, loudnorm **-16 LUFS**, AAC **192k / 48 kHz** on render.
+- **Reason:** Flat `amix` let BGM cover Vietnamese dialogue; low AAC bitrate dulled output.
+- **Consequence:** `mixer.py` + `renderer` duck path use same graph; tune via `MUSIC_BED_VOLUME`, `MIX_SIDECHAIN_DUCK`, `OUTPUT_AUDIO_BITRATE`.
+
+## 2026-08-27 — Phase 15: channel feed + Gemini polish + multi-page UI
+
+- **Decision:** User configures one Douyin **channel URL**; daily job ingests up to **4** videos **bottom-up**, pipeline **sequentially** (MT → optional **Gemini** → TTS/render). Web UI: `#/pc-setup/daily` (feed) + `#/pc-setup/videos` (dịch + thư viện + player). Gemini via `GEMINI_API_KEY` env.
+- **Reason:** Product direction: automated channel workflow + higher-quality VI dialogue via Gemini rewrite before dubbing; separate pages for future content sites.
+- **Consequence:** `core/channel_feed.py`, `core/translator_gemini.py`, feed APIs + scheduler; `temp/feed_config.json` / `feed_state.json`; document key in SECURITY.md.
+
+## 2026-08-27 — Phase 14: vertical subtitle layout + MT context cue
+
+- **Decision:** ASS subtitles use `resolve_subtitle_style_for_video()` (PlayRes + margin/font/chars for 9:16); default font **Segoe UI**; MT adds **one previous-cue context** only for `OnlineTranslator` / `CascadeTranslator` (not offline Argos/Fake); preset **Xịn** sets `TTS_EDGE_RATE_QUALITY=-5%`; mix volumes stored per-job in `status.artifacts`.
+- **Reason:** Douyin vertical clips need readable VI subs without edge overflow; online MT benefits from short context without breaking offline tests/backends; slower Edge rate improves clarity on preset Xịn.
+- **Consequence:** `webui` glossary API + review UX (filter, source seek); optional user glossary in `temp/glossary_user.json`; library **Theo dõi** + auto-poll sau F5 khi job `running`.
+
 ## 2026-08-25 — Local-first architecture
 
 - **Decision:** Process media on the local machine; MVP must not require paid cloud APIs after models/deps are installed.
@@ -57,7 +75,7 @@ Format for new entries:
 
 - **Decision:** `VideoSource` abstraction; pipeline consumes local paths only.
 - **Reason:** Swap input providers later without rewriting ASR→render.
-- **Consequence:** URL download (Phase 11) is optional and constrained; no anti-bot bypass.
+- **Consequence:** URL / Douyin sources stay outside pipeline internals; pipeline consumes local paths only.
 
 ## 2026-08-25 — Reference repos are for learning, not blind copying
 
@@ -113,15 +131,63 @@ Format for new entries:
 - **Reason:** User completed the elevated registry copy successfully (verified Speak → WAV).
 - **Consequence:** Two local VI voices available; Piper still preferred for neural quality unless user opts into An.
 
+## 2026-08-26 — Subtitles follow TTS timing when dubbing
+
+- **Decision:** When `--dub` is on, ASS/SRT timings are taken from the **actual spoken VI clip timeline** (`DubTrackResult.timed_segments`), not the original Chinese ASR slots.
+- **Reason:** Natural-pace TTS (and Edge NamMinh) often runs longer than ZH slots; keeping ASR times made subs and voice look uneven.
+- **Consequence:** Subs stay locked to voice; may drift slightly vs original mouth movement. Subtitle-only (no dub) still uses ASR times.
+
 ## 2026-08-26 — Product policy: free + quality-first (offline optional)
 
 - **Decision:** Default stack may use **free network** services. **Do not** require offline. **Do not** require paid APIs. Optimize for **subtitle/dub output quality**.
 - **Reason:** User confirmed: “chỉ cần free, không cần offline… quan trọng là output phải thật xịn.”
 - **Consequence:** Defaults stay Edge TTS NamMinh + MyMemory MT + Whisper medium + Demucs keep-music. Offline (Piper/Argos/SAPI) remain opt-in fallbacks. Agents must not re-impose “offline-only MVP” as a hard goal. Document new free network endpoints in `SECURITY.md`.
 
+## 2026-08-27 — Demucs keep-music duck fallback
+
+- **Decision:** If `separate_instrumental` (Demucs) fails during keep-music dub, pipeline **continues** with duck-original mix instead of failing the job.
+- **Reason:** Windows App Control often blocks `lameenc` DLL; user still needs a finished MP4.
+- **Consequence:** `status.artifacts.demucs_fallback=duck`; true keep-music requires fixing Demucs/policy on the machine.
+
+## 2026-08-27 — Douyin cookies: file only for yt-dlp
+
+- **Decision:** Prefer **cookies file** (`temp/douyin_cookies.txt` or `DOUYIN_COOKIES_FILE`). Do **not** default `DOUYIN_COOKIES_FROM_BROWSER` on Windows — Edge/Chrome DB lock + DPAPI break yt-dlp. User exports via browser extension on douyin.com.
+- **Reason:** Platform requires cookies; live browser read unreliable on Chromium on Windows.
+- **Consequence:** `export_douyin_cookies.ps1` + README; health API reports cookie path; `douyin_cookies.txt.txt` accepted as fallback name.
+
+## 2026-08-27 — Phase 13 Douyin Source adopts yt-dlp
+
+- **Decision:** First acquisition strategy is **`YtDlpStrategy`** (`yt-dlp` Python package / CLI). Douyin watch/channel URLs route through `core/douyin_source/` (not `DirectUrlSource`). Optional cookies via env `DOUYIN_COOKIES_FILE`. Dedupe ingested ids in `temp/douyin_state.json`. Default account limit = 4 (`DOUYIN_DEFAULT_LIMIT`).
+- **Reason:** Mandatory Douyin ingestion; yt-dlp is the reviewed free strategy; pipeline stays strategy-agnostic (local paths only).
+- **Consequence:** CLI accepts Douyin URLs; UI `POST /api/douyin/ingest` + library; fail with `DouyinSourceError` when platform/yt-dlp blocks. Live success depends on Douyin/network/cookies — not guaranteed.
+
+## 2026-08-27 — Douyin ingestion is mandatory (policy reversal)
+
+- **Decision:** Douyin channel/video **ingestion is a required product capability**. Older “no platform scrape / refuse Douyin hosts / yt-dlp Douyin blocked” project rules are **superseded**. Agents must not mark Douyin Source `BLOCKED` only because scraping is hard. Manual upload is **not** an accepted permanent replacement.
+- **Reason:** Product owner elevated Douyin ingestion to a hard requirement (2026-08-27). Prior safety text was project-self-imposed and blocked delivery.
+- **Consequence:** Implement modular `DouyinSource` (discovery → metadata → media → validate → local path). Prefer pluggable strategies (starting candidate: **yt-dlp** as reviewed dependency). Keep forbidding credential harvesting and commercial CAPTCHA SaaS. Document ToS / rate-limit / anti-bot **risks** honestly; fail clearly when the platform blocks.
+
+## 2026-08-27 — Phase 11 direct URL helper (still valid, not Douyin)
+
+- **Decision:** Keep `DirectUrlSource` for generic HTTP(S) **direct media** links. It is a helper, **not** the Douyin product path. Host blocklists that refuse `douyin.com` must be removed or narrowed when Douyin Source lands (Douyin URLs route to `DouyinSource`, not `DirectUrlSource`).
+- **Reason:** Direct CDN fetch remains useful; Douyin watch/channel URLs need a dedicated module.
+- **Consequence:** `resolve_to_local_video` will dispatch Douyin hosts to Douyin Source once implemented.
+
+## 2026-08-27 — Phase 12 sequential batch (filesystem summary)
+
+- **Decision:** Batch is sequential `run_pipeline` over a file list / directory; write `temp/batches/<id>/summary.json`. No Redis/Celery/DB.
+- **Reason:** Matches MVP “no distributed queue”; reuses existing job dirs.
+- **Consequence:** CLI `--batch` / `--batch-dir`; continue-on-error by default (`--stop-on-error` optional).
+
+## 2026-08-26 — UI review-gate + polish defaults
+
+- **Decision:** Local web UI pauses after translation (`waiting_review`); user edits Vietnamese cues then `continue_pipeline`. Default MT is **`TRANSLATE_BACKEND=auto`** (Google → MyMemory → Argos). UI Whisper default **medium**; audio mode radio defaults to keep-music dub. Mix applies light **loudnorm** after amix; TTS may raise tempo toward **1.35** when backlog drifts.
+- **Reason:** Human edit of free MT is the biggest quality lever; Google is often better when SSL works; UI must match quality defaults and show progress/preview.
+- **Consequence:** CLI remains non-pausing by default (`pause_for_review=False`). Web UI always pauses for review. Document free-network MT/TTS clearly in UI copy.
+
 ## 2026-08-26 — Default MT: MyMemory (free network) + glossary tokens
 
-- **Decision:** Default `TRANSLATE_BACKEND=mymemory` via `deep-translator` (free, no API key). Fallback chain for `auto`/`google`: Google → MyMemory → Argos. Glossary uses durable tokens `⟦Nn⟧`. Per-cue translate (`TRANSLATE_CHUNK_CHARS=0`) to avoid mis-aligned chunk splits.
+- **Decision:** (Superseded default) Prefer online free MT via `deep-translator`. Current default is **`auto`** (see entry above); force MyMemory with `TRANSLATE_BACKEND=mymemory`. Glossary uses durable tokens `⟦Nn⟧` for Argos mask path. Per-cue translate (`TRANSLATE_CHUNK_CHARS=0`).
 - **Reason:** Argos zh→vi was unusable for dialogue (wrong names, garbled lines). User already accepted free network for Edge TTS.
 - **Consequence:** Translation needs network by default; offline via `TRANSLATE_BACKEND=argos`.
 

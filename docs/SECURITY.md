@@ -58,28 +58,36 @@ Additional:
 
 ---
 
-## Policy note (2026-08-26)
+## Policy note (2026-08-26 / updated 2026-08-27)
 
 - **Allowed by default:** free network calls that improve quality (Edge TTS, MyMemory/Google via deep-translator, model downloads).
+- **Required product network path:** Douyin ingestion (channel/video discovery + media acquisition) — see below.
 - **Not required:** fully offline operation.
-- **Still forbidden as MVP requirement:** paid API keys; credential harvesting; anti-bot bypass.
+- **Still forbidden:** paid API keys as MVP requirement for MT/TTS; credential harvesting; commercial CAPTCHA-solving SaaS; DRM circumvention of unrelated media; stealing others’ sessions.
 - Every new network dependency must be listed in the table below.
 
+## Douyin ingestion (mandatory)
+
+- Product requires a modular **Douyin Source** that can resolve account/channel/video URLs into validated local media for the existing pipeline.
+- Strategies (e.g. **yt-dlp**, HTTP clients) are pluggable; pipeline still sees only local paths.
+- Document chosen strategy, endpoints, and failure modes in `DECISIONS.md`.
+- Rate-limit and fail clearly when Douyin blocks the client; do not pretend success.
+- **Do not** treat Douyin ingestion as `BLOCKED` only because it is hard or previously discouraged in older policy text.
+
 ## External network dependencies
-
-**Current application source (Phase 1 stub):** no HTTP client usage observed in project Python code.
-
-**Planned / dependency-driven (document before enabling):**
 
 | Dependency | Possible network | Required? |
 |------------|------------------|-----------|
 | faster-whisper models | Model download on first use | For ASR unless models pre-placed |
 | Argos language packs | Pack download/setup | Offline MT when `TRANSLATE_BACKEND=argos` |
-| **deep-translator (MyMemory/Google)** | HTTPS to free MT endpoints per cue | **Default translation** (`TRANSLATE_BACKEND=mymemory`); no API key |
-| Optional URL `VideoSource` | Fetch user-authorized public media | Phase 11 only; constrained |
-| demucs | First-time model weight download | Local vocal/music separation for keep-music dub |
-| piper-tts voice ONNX | Manual/one-time Hugging Face download into `models/piper/` | Optional offline Vietnamese neural TTS |
-| **edge-tts** | Microsoft Edge online neural TTS per utterance | **Default TTS** (`vi-VN-NamMinhNeural`); free; needs network at dub time |
+| **deep-translator (MyMemory/Google)** | HTTPS to free MT endpoints per cue | **Default translation** (`TRANSLATE_BACKEND=auto`) |
+| Direct URL `VideoSource` | HTTPS GET of direct media | Optional helper (`DirectUrlSource`) |
+| **Douyin Source** (`YtDlpStrategy`) | Douyin / CDN via **yt-dlp**; optional cookies file or `--cookies-from-browser` | **Mandatory product path** |
+
+| demucs | First-time model weight download | Keep-music dub |
+| piper-tts voice ONNX | Manual/one-time HF download | Optional offline TTS |
+| **edge-tts** | Microsoft Edge neural TTS | **Default TTS** |
+| **Google Gemini API** | `generativelanguage.googleapis.com` — polish VI translations after MT | Optional; user `GEMINI_API_KEY`; Phase 15 feed |
 
 Any new network call needs an explicit reason in code review + update here.
 
@@ -95,6 +103,7 @@ Any new network call needs an explicit reason in code review + update here.
 ## Subprocess usage
 
 - Allowed for FFmpeg (and similarly justified tools) with **argument lists**
+- Douyin strategies may invoke reviewed CLIs (e.g. yt-dlp) via argv lists + timeouts
 - Default `shell=False`
 - Capture and surface errors; timeout where appropriate
 - Do not interpolate unsanitized user strings into shell command lines
@@ -105,16 +114,24 @@ Current: FFmpeg/ffprobe via argument lists in `ffmpeg_utils`, `audio`, `renderer
 
 ## Downloaded files
 
-- User videos: process locally; do not upload unless a future feature explicitly opts in
+- User / Douyin videos: process locally; do not re-upload unless a future feature explicitly opts in
 - Models: store under documented cache/`models/`; treat as large untrusted blobs until checksum/source is trusted
 - Never download → execute arbitrary scripts/binaries as part of the app
 
 ---
 
-## Access-control / platform abuse (forbidden)
+## Access-control / abuse (forbidden vs allowed)
 
-- No CAPTCHA solving, DRM circumvention, auth bypass, or anti-bot evasion
-- URL input (if added) only for publicly accessible / user-authorized content; fail clearly otherwise
+**Forbidden:**
+
+- Credential harvesting; commercial CAPTCHA-solving services
+- DRM circumvention of unrelated commercial media
+- Using another person’s session without their control
+
+**Allowed (product):**
+
+- Douyin channel/video discovery and media acquisition for this tool, under modular strategies, with clear errors on platform blocks
+- User-supplied cookies/tokens **only via env vars** if a strategy requires them (never commit): `DOUYIN_COOKIES_FILE`, `DOUYIN_COOKIES_FROM_BROWSER`, or local `temp/douyin_cookies.txt` (gitignored working dir)
 
 ---
 

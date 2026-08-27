@@ -9,26 +9,43 @@ Target architecture for the translation/dubbing pipeline. Only parts that exist 
 ```text
 INPUT
   ↓
-VIDEO SOURCE          (LocalFileSource implemented; URL source planned)
+DOUYIN SOURCE         (planned — mandatory; modular strategies)
+  channel/account discovery → video discovery → metadata → media acquire → validate
+  ↓
+VIDEO SOURCE          (LocalFileSource + DirectUrlSource implemented; Douyin → local path)
   ↓
 AUDIO EXTRACTION      (implemented)
   ↓
 ASR (Whisper)         (implemented)
   ↓
-TRANSLATION           (implemented)
+TRANSLATION           (implemented — auto Google→MyMemory)
   ↓
-SUBTITLE              (implemented)
+REVIEW (optional)     (implemented — UI pause `waiting_review` + continue)
   ↓
-TTS                   (implemented — Piper preferred; natural-pace timeline)
+TTS                   (implemented — Edge NamMinh default; natural-pace + backlog tempo)
   ↓
-AUDIO MIX / DUB       (implemented — Demucs keep-music default; duck/replace flags)
+SUBTITLE              (implemented — when dubbing, timings follow TTS)
+  ↓
+AUDIO MIX / DUB       (implemented — Demucs keep-music default; loudnorm)
   ↓
 RENDER                (implemented — burn ASS; optional dub / mix)
   ↓
-OUTPUT
+OUTPUT / BATCH        (implemented — `--batch` / `--batch-dir`)
 ```
 
-**Hard rule:** The core pipeline must **not** import or depend on a specific downloader. It consumes a local video path (or job bundle) produced by a `VideoSource`.
+**Hard rule:** The core pipeline must **not** import a concrete Douyin strategy. It consumes a **local video path** produced by ingestion / `VideoSource`.
+
+### Douyin ingestion component (implemented)
+
+```text
+core/douyin_source/
+  ├── resolver.py          # video vs account URL
+  ├── discovery.py         # list recent videos (limit N)
+  ├── strategies/ytdlp.py  # YtDlpStrategy + flat extract
+  ├── state.py             # dedupe ingested ids
+  └── service.py           # ingest_douyin_url → AcquireResult[]
+       └── local path → run_pipeline / batch / UI
+```
 
 ---
 
@@ -69,7 +86,8 @@ Timestamps must be preserved across translation, subtitles, and TTS alignment.
 | **Output** | Local video path |
 | **Dependencies** | Filesystem; optional future network only for explicit public URL providers |
 | **Failure modes** | Missing file, bad extension, unreadable, empty, refuse overwrite, FFmpeg missing (validation) |
-| **Implemented** | `VideoSource` ABC, `LocalFileSource`, `validate_video_input` in `core/downloader.py` |
+| **Implemented** | `VideoSource` ABC, `LocalFileSource`, `DirectUrlSource`, Douyin dispatch via `core/douyin_source/` |
+| **Douyin** | `YtDlpStrategy`; env `DOUYIN_COOKIES_FILE`, `DOUYIN_DEFAULT_LIMIT` |
 
 ### 3. AUDIO EXTRACTION
 

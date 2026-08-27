@@ -13,6 +13,32 @@ TEMP_DIR = PROJECT_ROOT / "temp"
 LOGS_DIR = PROJECT_ROOT / "logs"
 MODELS_DIR = PROJECT_ROOT / "models"
 JOBS_DIR = TEMP_DIR / "jobs"
+LOCAL_SECRETS_FILE = TEMP_DIR / "local_secrets.env"
+
+
+def load_local_secrets() -> None:
+    """Load ``temp/local_secrets.env`` into os.environ (gitignored)."""
+    path = LOCAL_SECRETS_FILE
+    if not path.is_file():
+        return
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            raw = line.strip()
+            if not raw or raw.startswith("#") or "=" not in raw:
+                continue
+            key, _, value = raw.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and value and not os.environ.get(key):
+                os.environ[key] = value
+    except OSError:
+        return
+
+
+load_local_secrets()
+GLOSSARY_USER_FILE = Path(
+    os.getenv("TRANSLATE_GLOSSARY_USER_FILE", str(TEMP_DIR / "glossary_user.json"))
+).expanduser()
 
 SUPPORTED_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm"})
 
@@ -30,11 +56,11 @@ WHISPER_VAD_FILTER = os.getenv("WHISPER_VAD_FILTER", "1").strip().lower() not in
 # Helps Mandarin dialogue ASR; override via env if needed.
 WHISPER_INITIAL_PROMPT = os.getenv(
     "WHISPER_INITIAL_PROMPT",
-    "以下是普通话对话的字幕。",
+    "以下是中文短剧视频的普通话对白字幕。",
 ).strip()
 # Translate backend: auto | mymemory | google | argos
-# auto/google: try Google → MyMemory → Argos. Default mymemory (free network).
-TRANSLATE_BACKEND = os.getenv("TRANSLATE_BACKEND", "mymemory").strip().lower()
+# auto: try Google → MyMemory → Argos (Google often better; SSL fail → MyMemory).
+TRANSLATE_BACKEND = os.getenv("TRANSLATE_BACKEND", "auto").strip().lower()
 # 0 = translate each cue independently (avoids Argos chunk mis-alignment).
 TRANSLATE_CHUNK_CHARS = int(os.getenv("TRANSLATE_CHUNK_CHARS", "0"))
 # Optional JSON object {"中文": "tiếng Việt"} applied via mask/restore around MT.
@@ -53,14 +79,23 @@ TRANSLATE_GLOSSARY_DEFAULT = {
     "入味": "đậm đà",
     "菜谱": "công thức",
     "调料": "gia vị",
+    "低头": "cúi đầu",
+    "看着一般": "trông cũng bình thường",
+    "不好意思": "xin lỗi",
+    "没事": "không sao",
+    "加油": "cố lên",
+    "谢谢": "cảm ơn",
+    "对不起": "xin lỗi",
+    "老板": "sếp",
+    "宝贝": "cưng",
 }
 
 # Translation
 SOURCE_LANGUAGE = os.getenv("SOURCE_LANGUAGE", "zh")
 TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "vi")
 
-# Subtitles
-SUBTITLE_FONT = os.getenv("SUBTITLE_FONT", "Arial")
+# Subtitles — Segoe UI renders Vietnamese well on Windows; Arial fallback in players
+SUBTITLE_FONT = os.getenv("SUBTITLE_FONT", "Segoe UI")
 SUBTITLE_FONT_SIZE = int(os.getenv("SUBTITLE_FONT_SIZE", "42"))
 SUBTITLE_MARGIN_V = int(os.getenv("SUBTITLE_MARGIN_V", "48"))
 SUBTITLE_OUTLINE = int(os.getenv("SUBTITLE_OUTLINE", "4"))
@@ -94,6 +129,8 @@ TTS_EDGE_VOICE = os.getenv("TTS_EDGE_VOICE", "vi-VN-NamMinhNeural").strip() or (
 )
 # Optional Edge rate/pitch, e.g. "+0%", "-10Hz" (passed through to edge-tts).
 TTS_EDGE_RATE = os.getenv("TTS_EDGE_RATE", "+0%").strip() or "+0%"
+# Slightly slower for preset «Xịn» (UI may pass per-job).
+TTS_EDGE_RATE_QUALITY = os.getenv("TTS_EDGE_RATE_QUALITY", "-5%").strip() or "-5%"
 TTS_EDGE_PITCH = os.getenv("TTS_EDGE_PITCH", "+0Hz").strip() or "+0Hz"
 # Piper ONNX model (Vietnamese). Prefer medium when present; override via env.
 TTS_PIPER_MODEL = os.getenv(
@@ -104,22 +141,86 @@ TTS_PIPER_MODEL = os.getenv(
 TTS_SAMPLE_RATE = int(os.getenv("TTS_SAMPLE_RATE", "0"))
 # Mild speed-up only; prefer natural pace + spill into gaps (avoids chipmunk/garble).
 TTS_MAX_TEMPO = float(os.getenv("TTS_MAX_TEMPO", "1.2"))
+# When TTS backlog drifts past ZH cues, allow a slightly higher tempo cap.
+TTS_MAX_TEMPO_BACKLOG = float(os.getenv("TTS_MAX_TEMPO_BACKLOG", "1.35"))
 
-# Dub / mix — keep original very quiet so TTS stays intelligible (duck mode)
-DUB_ORIGINAL_VOLUME = float(os.getenv("DUB_ORIGINAL_VOLUME", "0.04"))
-DUB_TTS_VOLUME = float(os.getenv("DUB_TTS_VOLUME", "1.15"))
-# When keeping music bed after vocal separation (duck under TTS a bit)
-MUSIC_BED_VOLUME = float(os.getenv("MUSIC_BED_VOLUME", "0.45"))
+# Dub / mix — clearer VI speech over bed (sidechain duck + light compression)
+DUB_ORIGINAL_VOLUME = float(os.getenv("DUB_ORIGINAL_VOLUME", "0.06"))
+DUB_TTS_VOLUME = float(os.getenv("DUB_TTS_VOLUME", "1.12"))
+# Instrumental bed under TTS (after Demucs); sidechain duck lowers bed when speech plays
+MUSIC_BED_VOLUME = float(os.getenv("MUSIC_BED_VOLUME", "0.38"))
+# Polish: high-pass bed, compress speech, sidechain duck music under dialogue
+MIX_QUALITY_ENHANCE = os.getenv("MIX_QUALITY_ENHANCE", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+MIX_SIDECHAIN_DUCK = os.getenv("MIX_SIDECHAIN_DUCK", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+MIX_BED_HIGHPASS_HZ = int(os.getenv("MIX_BED_HIGHPASS_HZ", "90"))
+MIX_SPEECH_HIGHPASS_HZ = int(os.getenv("MIX_SPEECH_HIGHPASS_HZ", "80"))
+# After amix: loudnorm targeting speech-forward streaming level
+MIX_LOUDNORM = os.getenv("MIX_LOUDNORM", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+MIX_LOUDNORM_I = float(os.getenv("MIX_LOUDNORM_I", "-16"))
+MIX_LOUDNORM_TP = float(os.getenv("MIX_LOUDNORM_TP", "-1.5"))
+MIX_LOUDNORM_LRA = float(os.getenv("MIX_LOUDNORM_LRA", "11"))
 # Demucs model for vocal/music split (first run downloads weights)
 DEMUCS_MODEL = os.getenv("DEMUCS_MODEL", "htdemucs").strip() or "htdemucs"
 
 # Render
 OUTPUT_VIDEO_CODEC = os.getenv("OUTPUT_VIDEO_CODEC", "libx264")
 OUTPUT_AUDIO_CODEC = os.getenv("OUTPUT_AUDIO_CODEC", "aac")
+OUTPUT_AUDIO_BITRATE = os.getenv("OUTPUT_AUDIO_BITRATE", "192k").strip()
+OUTPUT_AUDIO_SAMPLE_RATE = int(os.getenv("OUTPUT_AUDIO_SAMPLE_RATE", "48000"))
 OUTPUT_CRF = int(os.getenv("OUTPUT_CRF", "20"))
 
-# Logging
-LOG_FILE = LOGS_DIR / "app.log"
+# Douyin ingest defaults
+DOUYIN_DEFAULT_LIMIT = int(os.getenv("DOUYIN_DEFAULT_LIMIT", "4"))
+# Netscape cookies.txt (optional). If unset, auto-use temp/douyin_cookies.txt when present.
+DOUYIN_COOKIES_FILE = os.getenv("DOUYIN_COOKIES_FILE", "").strip()
+# yt-dlp --cookies-from-browser value, e.g. chrome / edge / firefox (user's own browser).
+DOUYIN_COOKIES_FROM_BROWSER = os.getenv("DOUYIN_COOKIES_FROM_BROWSER", "").strip()
+
+# Channel feed (daily auto scrape)
+FEED_CONFIG_FILE = Path(
+    os.getenv("FEED_CONFIG_FILE", str(TEMP_DIR / "feed_config.json"))
+).expanduser()
+FEED_STATE_FILE = Path(
+    os.getenv("FEED_STATE_FILE", str(TEMP_DIR / "feed_state.json"))
+).expanduser()
+FEED_DAILY_LIMIT = int(os.getenv("FEED_DAILY_LIMIT", "4"))
+FEED_CATALOG_LIMIT = int(os.getenv("FEED_CATALOG_LIMIT", "100"))
+FEED_SCHEDULER_ENABLED = os.getenv("FEED_SCHEDULER_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+FEED_CHECK_INTERVAL_S = int(os.getenv("FEED_CHECK_INTERVAL_S", "3600"))
+
+# Gemini polish (user-provided API key; network)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip() or "gemini-2.0-flash"
+GEMINI_POLISH_ENABLED = os.getenv("GEMINI_POLISH_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+GEMINI_CHUNK_LINES = int(os.getenv("GEMINI_CHUNK_LINES", "24"))
+GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.25"))
+GEMINI_MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192"))
+GEMINI_TIMEOUT_S = float(os.getenv("GEMINI_TIMEOUT_S", "120"))
 
 
 def ensure_directories() -> None:

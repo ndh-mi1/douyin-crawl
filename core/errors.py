@@ -74,3 +74,10 @@ class SeparationError(AppError):
     def __init__(self, reason: str, stage: str = "separate") -> None:
         super().__init__(stage=stage, reason=reason)
 
+
+class DouyinSourceError(AppError):
+    """Douyin discovery / media acquisition failure."""
+
+    def __init__(self, reason: str, stage: str = "douyin_source") -> None:
+        super().__init__(stage=stage, reason=reason)
+

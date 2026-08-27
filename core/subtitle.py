@@ -16,6 +16,40 @@ logger = logging.getLogger(__name__)
 DEFAULT_ALIGNMENT = 2
 
 
+def resolve_subtitle_style_for_video(
+    width: int,
+    height: int,
+    *,
+    font: str | None = None,
+) -> dict[str, int | str]:
+    """
+    Tune ASS style for vertical (9:16) vs landscape sources.
+
+    Returns kwargs for ``build_ass_document`` / ``generate_subtitles``.
+    """
+    w = max(1, int(width))
+    h = max(1, int(height))
+    font_name = (font or config.SUBTITLE_FONT or "Segoe UI").strip() or "Segoe UI"
+    is_vertical = h > w * 1.05
+    if is_vertical:
+        scale = h / 1080.0
+        font_size = max(34, int(round(42 * scale * 1.12)))
+        margin_v = max(64, int(round(h * 0.085)))
+        max_chars = max(12, int(round(36 * (w / 1920.0) * 2.2)))
+    else:
+        font_size = int(config.SUBTITLE_FONT_SIZE)
+        margin_v = int(config.SUBTITLE_MARGIN_V)
+        max_chars = int(config.MAX_CHARS_PER_LINE)
+    return {
+        "font": font_name,
+        "font_size": font_size,
+        "margin_v": margin_v,
+        "max_chars_per_line": max_chars,
+        "play_res_x": w,
+        "play_res_y": h,
+    }
+
+
 def format_ass_timestamp(seconds: float) -> str:
     """Format seconds as ASS time H:MM:SS.cc"""
     if seconds < 0:
@@ -238,6 +272,8 @@ def build_ass_document(
     outline: int | None = None,
     alignment: int | None = None,
     max_chars_per_line: int | None = None,
+    play_res_x: int | None = None,
+    play_res_y: int | None = None,
 ) -> str:
     """Build a full ASS file contents string."""
     font_name = font or config.SUBTITLE_FONT
@@ -250,12 +286,14 @@ def build_ass_document(
     max_chars = (
         config.MAX_CHARS_PER_LINE if max_chars_per_line is None else max_chars_per_line
     )
+    res_x = int(play_res_x or 1920)
+    res_y = int(play_res_y or 1080)
 
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
-        "PlayResX: 1920\n"
-        "PlayResY: 1080\n"
+        f"PlayResX: {res_x}\n"
+        f"PlayResY: {res_y}\n"
         "WrapStyle: 2\n"
         "ScaledBorderAndShadow: yes\n"
         "\n"

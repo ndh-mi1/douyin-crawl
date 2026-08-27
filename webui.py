@@ -6,10 +6,29 @@ import threading
 from pathlib import Path
 
 import config
-from core.errors import AppError, PipelineError
-from core.pipeline import JobStatus, create_job_paths, make_job_id, read_status, run_pipeline, write_status
+from core.errors import AppError, DouyinSourceError, PipelineError
+from core.pipeline import (
+    JobStatus,
+    continue_pipeline,
+    create_job_paths,
+    make_job_id,
+    read_status,
+    run_pipeline,
+    write_status,
+)
+from core.transcriber import TranscriptSegment, segments_from_json
+import shutil
 
 logger = logging.getLogger(__name__)
+
+_INDEX_PATH = Path(__file__).resolve().parent / "webui_static" / "index.html"
+
+
+def _load_index_html() -> str:
+    if not _INDEX_PATH.is_file():
+        raise FileNotFoundError(f"UI template missing: {_INDEX_PATH}")
+    return _INDEX_PATH.read_text(encoding="utf-8")
+
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -22,8 +41,65 @@ def _safe_filename(name):
     return base[:120]
 
 
+def _truthy(value: str) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _optional_float(value: str) -> float | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _job_mix_artifacts(
+    *,
+    quality_preset: str = "",
+    music_bed_volume: str = "",
+    dub_tts_volume: str = "",
+    duck_original_volume: str = "",
+) -> dict[str, str]:
+    """Build optional per-job mix/TTS overrides stored in status.artifacts."""
+    arts: dict[str, str] = {}
+    preset = (quality_preset or "").strip().lower()
+    if preset in {"quality", "xịn", "xin"}:
+        arts["tts_edge_rate"] = config.TTS_EDGE_RATE_QUALITY
+    bed = _optional_float(music_bed_volume)
+    if bed is not None:
+        arts["music_bed_volume"] = str(max(0.0, min(1.5, bed)))
+    dvol = _optional_float(dub_tts_volume)
+    if dvol is not None:
+        arts["dub_tts_volume"] = str(max(0.0, min(3.0, dvol)))
+    ovol = _optional_float(duck_original_volume)
+    if ovol is not None:
+        arts["duck_original_volume"] = str(max(0.0, min(1.0, ovol)))
+    return arts
+
+
+def _parse_audio_mode(audio_mode: str, dub: str, replace_audio: str, duck_original: str):
+    mode = (audio_mode or "").strip().lower()
+    if mode in {"subs", "subtitle", "subtitles", "none"}:
+        return False, False, False, False
+    if mode in {"replace", "replace_audio"}:
+        return True, True, False, False
+    if mode in {"duck", "duck_original"}:
+        return True, False, True, False
+    if mode in {"keep_music", "dub", "music", ""}:
+        if mode == "" and dub and not _truthy(dub):
+            return False, False, False, False
+        return True, False, False, True
+    dub_flag = _truthy(dub)
+    replace_flag = _truthy(replace_audio)
+    duck_flag = _truthy(duck_original)
+    keep_music_flag = bool(dub_flag and not replace_flag and not duck_flag)
+    return dub_flag, replace_flag, duck_flag, keep_music_flag
+
+
 def create_app():
-    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+    from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
     from fastapi.responses import FileResponse, HTMLResponse
 
     app = FastAPI(title="douyin local UI", docs_url=None, redoc_url=None)
@@ -40,6 +116,7 @@ def create_app():
         model,
         device,
         output_path,
+        pause_for_review,
     ):
         try:
             run_pipeline(
@@ -52,6 +129,7 @@ def create_app():
                 device=device,
                 output_path=output_path,
                 job_id=job_id,
+                pause_for_review=pause_for_review,
             )
         except AppError as exc:
             logger.error("Job %s failed: %s", job_id, exc)
@@ -61,42 +139,392 @@ def create_app():
             with lock:
                 running.discard(job_id)
 
+    def _continue_job(job_id, segments):
+        try:
+            continue_pipeline(job_id, segments=segments)
+        except AppError as exc:
+            logger.error("Job %s continue failed: %s", job_id, exc)
+        except Exception:  # noqa: BLE001
+            logger.exception("Job %s continue crashed", job_id)
+        finally:
+            with lock:
+                running.discard(job_id)
+
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return INDEX_HTML
+        return _load_index_html()
+
+    @app.get("/favicon.ico")
+    def favicon():
+        icon = config.PROJECT_ROOT / "assets" / "app.ico"
+        if not icon.is_file():
+            raise HTTPException(status_code=404, detail="Icon missing")
+        return FileResponse(path=icon, media_type="image/x-icon")
+
+    @app.get("/assets/{name}")
+    def asset_file(name: str):
+        safe = Path(name).name
+        path = config.PROJECT_ROOT / "assets" / safe
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Asset not found")
+        media = "image/png" if path.suffix.lower() == ".png" else "application/octet-stream"
+        if path.suffix.lower() == ".ico":
+            media = "image/x-icon"
+        return FileResponse(path=path, media_type=media)
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "host": HOST, "port": PORT}
+        from core.system_health import collect_system_health
 
-    @app.post("/api/jobs")
-    async def start_job(
-        video: UploadFile = File(...),
-        dub: str = Form("false"),
+        snap = collect_system_health()
+        body = snap.as_dict()
+        body.update(
+            {
+                "ok": snap.ffmpeg_ok,
+                "host": HOST,
+                "port": PORT,
+                "features": ["douyin_ingest", "library", "quality_presets", "channel_feed", "gemini_polish"],
+            }
+        )
+        return body
+
+    def _job_urls(job_id: str) -> dict:
+        return {
+            "job_id": job_id,
+            "status_url": f"/api/jobs/{job_id}",
+            "transcript_url": f"/api/jobs/{job_id}/transcript",
+            "continue_url": f"/api/jobs/{job_id}/continue",
+            "output_url": f"/api/jobs/{job_id}/output",
+            "source_url": f"/api/jobs/{job_id}/source",
+        }
+
+    def _enqueue_local_video(
+        source_path: Path,
+        *,
+        stem: str,
+        dub_flag: bool,
+        replace_flag: bool,
+        duck_flag: bool,
+        keep_music_flag: bool,
+        model: str,
+        device: str,
+        pause_flag: bool,
+        extra_artifacts: dict | None = None,
+        mix_artifacts: dict | None = None,
+    ) -> dict:
+        """Copy a local video into a new job dir and start the pipeline thread."""
+        config.ensure_directories()
+        job_id = make_job_id(stem)
+        try:
+            paths = create_job_paths(stem, job_id=job_id)
+        except PipelineError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        suffix = source_path.suffix.lower() or ".mp4"
+        if suffix not in config.SUPPORTED_VIDEO_EXTENSIONS:
+            suffix = ".mp4"
+        dest_name = _safe_filename(f"{stem}{suffix}")
+        upload_path = paths.root / dest_name
+        try:
+            shutil.copy2(source_path, upload_path)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to stage video: {exc}"
+            ) from exc
+
+        artifacts = {
+            "job_dir": str(paths.root),
+            "upload": str(upload_path),
+            "planned_output": str(paths.output),
+            "source": str(source_path),
+        }
+        if extra_artifacts:
+            artifacts.update(extra_artifacts)
+        if mix_artifacts:
+            artifacts.update(mix_artifacts)
+
+        status = JobStatus(
+            job_id=job_id,
+            status="pending",
+            stage="queued",
+            progress=0.0,
+            input=str(upload_path),
+            dub=dub_flag,
+            replace_audio=replace_flag,
+            keep_music=keep_music_flag,
+            duck_original=duck_flag,
+            model=model,
+            device=device,
+            artifacts=artifacts,
+        )
+        write_status(paths.status_path, status)
+
+        with lock:
+            running.add(job_id)
+        thread = threading.Thread(
+            target=_run_job,
+            kwargs={
+                "job_id": job_id,
+                "video_path": upload_path,
+                "dub": dub_flag,
+                "keep_music": keep_music_flag,
+                "replace_audio": replace_flag,
+                "duck_original": duck_flag,
+                "model": (model or config.WHISPER_MODEL).strip(),
+                "device": (device or config.WHISPER_DEVICE).strip(),
+                "output_path": paths.output,
+                "pause_for_review": pause_flag,
+            },
+            daemon=True,
+            name=f"job-{job_id}",
+        )
+        thread.start()
+        return _job_urls(job_id)
+
+    def _library_include(
+        status: JobStatus,
+        *,
+        out_ready: bool,
+        is_running: bool,
+        stale: bool,
+    ) -> bool:
+        """Hide finished jobs whose output file was deleted."""
+        if out_ready or status.status == "waiting_review":
+            return True
+        if is_running or stale:
+            return True
+        if status.status in {"running", "pending"}:
+            return True
+        return False
+
+    @app.get("/api/glossary")
+    def get_glossary():
+        from core.translator_glossary import load_glossary
+
+        user_path = config.GLOSSARY_USER_FILE
+        user_only: dict[str, str] = {}
+        if user_path.is_file():
+            try:
+                import json
+
+                data = json.loads(user_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    user_only = {str(k): str(v) for k, v in data.items()}
+            except (OSError, json.JSONDecodeError):
+                user_only = {}
+        return {
+            "merged": load_glossary(),
+            "user": user_only,
+            "user_path": str(user_path),
+        }
+
+    @app.post("/api/glossary")
+    async def save_glossary(body: dict = Body(...)):
+        import json
+
+        entries = body.get("entries")
+        if not isinstance(entries, dict):
+            raise HTTPException(status_code=400, detail="entries must be a JSON object")
+        cleaned: dict[str, str] = {}
+        for key, value in entries.items():
+            src = str(key).strip()
+            dst = str(value).strip()
+            if src and dst:
+                cleaned[src] = dst
+        path = config.GLOSSARY_USER_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.write_text(
+                json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Cannot write glossary: {exc}") from exc
+        return {"ok": True, "count": len(cleaned), "path": str(path)}
+
+    @app.get("/api/library")
+    def list_library():
+        """Recent jobs with previewable output (done) or in-progress status."""
+        config.ensure_directories()
+        items: list[dict] = []
+        if not config.JOBS_DIR.is_dir():
+            return {"items": items}
+        dirs = sorted(
+            (p for p in config.JOBS_DIR.iterdir() if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for job_dir in dirs[:80]:
+            status_path = job_dir / "status.json"
+            if not status_path.is_file():
+                continue
+            try:
+                status = read_status(status_path)
+            except PipelineError:
+                continue
+            out_ready = bool(
+                status.output
+                and Path(status.output).is_file()
+                and status.status == "done"
+            )
+            with lock:
+                is_running = status.job_id in running
+            stale = (
+                status.status in {"running", "pending"}
+                and not is_running
+                and status.status != "waiting_review"
+            )
+            if not _library_include(
+                status, out_ready=out_ready, is_running=is_running, stale=stale
+            ):
+                continue
+            items.append(
+                {
+                    "job_id": status.job_id,
+                    "status": status.status,
+                    "stage": status.stage,
+                    "progress": status.progress,
+                    "input": status.input,
+                    "output_ready": out_ready,
+                    "review_ready": status.status == "waiting_review",
+                    "running": is_running,
+                    "stale": stale,
+                    "status_url": f"/api/jobs/{status.job_id}",
+                    "output_url": f"/api/jobs/{status.job_id}/output" if out_ready else None,
+                    "douyin_id": (status.artifacts or {}).get("douyin_video_id"),
+                    "title": (status.artifacts or {}).get("douyin_title"),
+                }
+            )
+        return {"items": items}
+
+    @app.post("/api/douyin/ingest")
+    async def douyin_ingest(
+        url: str = Form(...),
+        limit: str = Form(""),
+        force: str = Form("false"),
+        audio_mode: str = Form("keep_music"),
+        dub: str = Form(""),
         replace_audio: str = Form("false"),
         duck_original: str = Form("false"),
         model: str = Form(config.WHISPER_MODEL),
         device: str = Form(config.WHISPER_DEVICE),
+        pause_for_review: str = Form("true"),
+        quality_preset: str = Form(""),
+        music_bed_volume: str = Form(""),
+        dub_tts_volume: str = Form(""),
+        duck_original_volume: str = Form(""),
     ):
-        dub_flag = str(dub).strip().lower() in {"1", "true", "yes", "on"}
-        replace_flag = str(replace_audio).strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-        duck_flag = str(duck_original).strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
+        from core.douyin_source import extract_douyin_url, ingest_douyin_url
+
+        paste = (url or "").strip()
+        if not paste:
+            raise HTTPException(status_code=400, detail="Missing Douyin URL")
+        raw_url = extract_douyin_url(paste)
+        if not raw_url:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Không tìm thấy link Douyin thật "
+                    "(cần https://…douyin.com/… trong đoạn dán)."
+                ),
+            )
+
+        try:
+            lim = int((limit or "").strip() or config.DOUYIN_DEFAULT_LIMIT)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid limit") from exc
+        lim = max(1, min(lim, 20))
+
+        dub_flag, replace_flag, duck_flag, keep_music_flag = _parse_audio_mode(
+            audio_mode, dub, replace_audio, duck_original
+        )
         if (replace_flag or duck_flag) and not dub_flag:
             raise HTTPException(
                 status_code=400,
                 detail="replace_audio/duck_original requires dub=true",
             )
-        keep_music_flag = bool(dub_flag and not replace_flag and not duck_flag)
+        pause_flag = _truthy(pause_for_review)
+        force_flag = _truthy(force)
+        mix_arts = _job_mix_artifacts(
+            quality_preset=quality_preset,
+            music_bed_volume=music_bed_volume,
+            dub_tts_volume=dub_tts_volume,
+            duck_original_volume=duck_original_volume,
+        )
+
+        try:
+            acquired = ingest_douyin_url(
+                raw_url,
+                limit=lim,
+                force=force_flag,
+            )
+        except DouyinSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except AppError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        jobs: list[dict] = []
+        for item in acquired:
+            path = Path(item.local_path)
+            stem = f"dy_{item.meta.video_id or path.stem}"[:80]
+            job = _enqueue_local_video(
+                path,
+                stem=stem,
+                dub_flag=dub_flag,
+                replace_flag=replace_flag,
+                duck_flag=duck_flag,
+                keep_music_flag=keep_music_flag,
+                model=model,
+                device=device,
+                pause_flag=pause_flag,
+                extra_artifacts={
+                    "douyin_video_id": str(item.meta.video_id or ""),
+                    "douyin_url": str(item.meta.webpage_url or ""),
+                    "douyin_title": str(item.meta.title or "")[:200],
+                    "source_kind": "douyin",
+                },
+                mix_artifacts=mix_arts,
+            )
+            jobs.append(job)
+
+        return {
+            "acquired": len(jobs),
+            "extracted_url": raw_url,
+            "jobs": jobs,
+            "primary_job_id": jobs[0]["job_id"] if jobs else None,
+        }
+
+    @app.post("/api/jobs")
+    async def start_job(
+        video: UploadFile = File(...),
+        audio_mode: str = Form("keep_music"),
+        dub: str = Form(""),
+        replace_audio: str = Form("false"),
+        duck_original: str = Form("false"),
+        model: str = Form(config.WHISPER_MODEL),
+        device: str = Form(config.WHISPER_DEVICE),
+        pause_for_review: str = Form("true"),
+        quality_preset: str = Form(""),
+        music_bed_volume: str = Form(""),
+        dub_tts_volume: str = Form(""),
+        duck_original_volume: str = Form(""),
+    ):
+        dub_flag, replace_flag, duck_flag, keep_music_flag = _parse_audio_mode(
+            audio_mode, dub, replace_audio, duck_original
+        )
+        if (replace_flag or duck_flag) and not dub_flag:
+            raise HTTPException(
+                status_code=400,
+                detail="replace_audio/duck_original requires dub=true",
+            )
+
+        pause_flag = _truthy(pause_for_review)
+        mix_arts = _job_mix_artifacts(
+            quality_preset=quality_preset,
+            music_bed_volume=music_bed_volume,
+            dub_tts_volume=dub_tts_volume,
+            duck_original_volume=duck_original_volume,
+        )
 
         filename_raw = (video.filename or "").strip()
         if not filename_raw:
@@ -141,12 +569,20 @@ def create_app():
             job_id=job_id,
             status="pending",
             stage="queued",
+            progress=0.0,
             input=str(upload_path),
             dub=dub_flag,
             replace_audio=replace_flag,
+            keep_music=keep_music_flag,
+            duck_original=duck_flag,
             model=model,
             device=device,
-            artifacts={"job_dir": str(paths.root), "upload": str(upload_path)},
+            artifacts={
+                "job_dir": str(paths.root),
+                "upload": str(upload_path),
+                "planned_output": str(paths.output),
+                **mix_arts,
+            },
         )
         write_status(paths.status_path, status)
 
@@ -164,16 +600,13 @@ def create_app():
                 "model": (model or config.WHISPER_MODEL).strip(),
                 "device": (device or config.WHISPER_DEVICE).strip(),
                 "output_path": paths.output,
+                "pause_for_review": pause_flag,
             },
             daemon=True,
             name=f"job-{job_id}",
         )
         thread.start()
-        return {
-            "job_id": job_id,
-            "status_url": f"/api/jobs/{job_id}",
-            "output_url": f"/api/jobs/{job_id}/output",
-        }
+        return _job_urls(job_id)
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> dict:
@@ -192,10 +625,104 @@ def create_app():
         payload["output_ready"] = bool(
             status.output and Path(status.output).is_file() and status.status == "done"
         )
+        payload["review_ready"] = status.status == "waiting_review"
+        src = status.input
+        if src and Path(src).is_file():
+            payload["source_url"] = f"/api/jobs/{job_id}/source"
         return payload
 
+    @app.get("/api/jobs/{job_id}/source")
+    def get_source_video(job_id: str):
+        if Path(job_id).name != job_id or ".." in job_id:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
+        status_path = config.JOBS_DIR / job_id / "status.json"
+        if not status_path.is_file():
+            raise HTTPException(status_code=404, detail="Job not found")
+        status = read_status(status_path)
+        src = status.input
+        if not src:
+            raise HTTPException(status_code=404, detail="Source not recorded")
+        path = Path(src)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Source file missing")
+        return FileResponse(
+            path=path,
+            media_type="video/mp4",
+            content_disposition_type="inline",
+        )
+
+    @app.get("/api/jobs/{job_id}/transcript")
+    def get_transcript(job_id: str) -> dict:
+        if Path(job_id).name != job_id or ".." in job_id:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
+        status_path = config.JOBS_DIR / job_id / "status.json"
+        transcript_path = config.JOBS_DIR / job_id / "transcript.json"
+        if not status_path.is_file():
+            raise HTTPException(status_code=404, detail="Job not found")
+        status = read_status(status_path)
+        if not transcript_path.is_file():
+            raise HTTPException(status_code=409, detail="Transcript not ready")
+        try:
+            segments = segments_from_json(transcript_path)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {
+            "job_id": job_id,
+            "status": status.status,
+            "stage": status.stage,
+            "segments": [seg.to_dict() for seg in segments],
+        }
+
+    @app.post("/api/jobs/{job_id}/continue")
+    def continue_job(job_id: str, body: dict | None = Body(default=None)):
+        if Path(job_id).name != job_id or ".." in job_id:
+            raise HTTPException(status_code=400, detail="Invalid job_id")
+        status_path = config.JOBS_DIR / job_id / "status.json"
+        if not status_path.is_file():
+            raise HTTPException(status_code=404, detail="Job not found")
+        status = read_status(status_path)
+        if status.status != "waiting_review":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Job is not waiting for review (status={status.status})",
+            )
+        with lock:
+            if job_id in running:
+                raise HTTPException(status_code=409, detail="Job already running")
+            running.add(job_id)
+
+        segments = None
+        if body and "segments" in body and body["segments"] is not None:
+            raw = body["segments"]
+            if not isinstance(raw, list):
+                with lock:
+                    running.discard(job_id)
+                raise HTTPException(status_code=400, detail="segments must be a list")
+            try:
+                segments = [TranscriptSegment.from_dict(item) for item in raw]
+            except Exception as exc:  # noqa: BLE001
+                with lock:
+                    running.discard(job_id)
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid segments: {exc}"
+                ) from exc
+
+        thread = threading.Thread(
+            target=_continue_job,
+            kwargs={"job_id": job_id, "segments": segments},
+            daemon=True,
+            name=f"continue-{job_id}",
+        )
+        thread.start()
+        return {
+            "job_id": job_id,
+            "status": "running",
+            "status_url": f"/api/jobs/{job_id}",
+            "output_url": f"/api/jobs/{job_id}/output",
+        }
+
     @app.get("/api/jobs/{job_id}/output")
-    def get_output(job_id: str):
+    def get_output(job_id: str, download: str = ""):
         if Path(job_id).name != job_id or ".." in job_id:
             raise HTTPException(status_code=400, detail="Invalid job_id")
         status_path = config.JOBS_DIR / job_id / "status.json"
@@ -207,345 +734,96 @@ def create_app():
         out = Path(status.output)
         if not out.is_file():
             raise HTTPException(status_code=404, detail="Output file missing")
+        if _truthy(download):
+            return FileResponse(
+                path=out,
+                media_type="video/mp4",
+                filename=out.name,
+                content_disposition_type="attachment",
+            )
+        # Inline stream for <video> preview (attachment breaks playback in browser).
         return FileResponse(
             path=out,
             media_type="video/mp4",
-            filename=out.name,
+            content_disposition_type="inline",
         )
+
+    @app.post("/api/settings/gemini-key")
+    async def save_gemini_key(body: dict = Body(...)):
+        from core.local_secrets import save_gemini_api_key
+
+        key = str(body.get("api_key") or "").strip()
+        try:
+            path = save_gemini_api_key(key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "configured": True, "path": str(path)}
+
+    @app.get("/api/settings/gemini-key")
+    def gemini_key_status():
+        from core.local_secrets import gemini_configured
+
+        return {"configured": gemini_configured()}
+
+    @app.get("/api/feed")
+    def get_feed():
+        from core.channel_feed import feed_status_dict
+
+        return feed_status_dict()
+
+    @app.post("/api/feed/config")
+    async def save_feed_config(body: dict = Body(...)):
+        from core.channel_feed import FeedConfig, save_feed_config
+
+        cfg = FeedConfig.from_dict(body if isinstance(body, dict) else {})
+        path = save_feed_config(cfg)
+        return {"ok": True, "path": str(path)}
+
+    @app.post("/api/feed/refresh-catalog")
+    def refresh_feed_catalog():
+        from core.channel_feed import FeedConfig, load_feed_config, refresh_catalog
+
+        cfg = load_feed_config()
+        if not cfg.channel_url.strip():
+            raise HTTPException(status_code=400, detail="Chưa cấu hình link kênh.")
+        try:
+            state = refresh_catalog(cfg)
+        except DouyinSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"catalog_count": len(state.catalog), "cursor": state.cursor}
+
+    @app.post("/api/feed/run")
+    def run_feed(force: str = Form("false")):
+        from core.channel_feed import run_channel_feed
+
+        result = run_channel_feed(force=_truthy(force))
+        if result.get("status") == "busy":
+            raise HTTPException(status_code=409, detail=result.get("message"))
+        return result
+
+    @app.on_event("startup")
+    def _feed_scheduler_startup():
+        if not config.FEED_SCHEDULER_ENABLED:
+            return
+
+        def _loop() -> None:
+            import time
+            from core.channel_feed import run_channel_feed_if_needed
+
+            while True:
+                try:
+                    run_channel_feed_if_needed()
+                except Exception:  # noqa: BLE001
+                    logger.exception("Feed scheduler tick failed")
+                time.sleep(max(300, int(config.FEED_CHECK_INTERVAL_S)))
+
+        threading.Thread(target=_loop, daemon=True, name="feed-scheduler").start()
 
     return app
 
 
-INDEX_HTML = """<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Dịch video sang tiếng Việt</title>
-  <style>
-    :root {
-      --bg: #f3efe6;
-      --panel: #fffdf8;
-      --text: #1c2420;
-      --muted: #5c6b63;
-      --accent: #0f7a5a;
-      --accent-soft: #d8f0e6;
-      --warn: #9a6b12;
-      --danger: #b42318;
-      --border: #d9d2c4;
-      --shadow: 0 12px 40px rgba(28, 36, 32, 0.08);
-      --font: "Segoe UI", "Be Vietnam Pro", "Roboto", sans-serif;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; min-height: 100vh; color: var(--text); font-family: var(--font);
-      background:
-        linear-gradient(180deg, #e7f4ee 0%, transparent 42%),
-        radial-gradient(800px 400px at 100% 0%, #f7e7c8 0%, transparent 55%),
-        var(--bg);
-    }
-    main { max-width: 680px; margin: 0 auto; padding: 2rem 1.1rem 3.5rem; }
-    header { margin-bottom: 1.5rem; }
-    .eyebrow {
-      display: inline-block; font-size: 0.8rem; font-weight: 600;
-      color: var(--accent); background: var(--accent-soft);
-      padding: 0.25rem 0.65rem; border-radius: 999px; margin-bottom: 0.75rem;
-    }
-    h1 {
-      margin: 0 0 0.5rem; font-size: clamp(1.65rem, 4vw, 2.15rem);
-      line-height: 1.2; letter-spacing: -0.02em;
-    }
-    .lead { margin: 0; color: var(--muted); line-height: 1.55; font-size: 1.02rem; }
-    .steps {
-      display: grid; gap: 0.45rem; margin: 1.25rem 0 1.5rem; padding: 0; list-style: none;
-      counter-reset: step;
-    }
-    .steps li {
-      counter-increment: step; display: flex; gap: 0.7rem; align-items: flex-start;
-      color: var(--muted); font-size: 0.95rem; line-height: 1.4;
-    }
-    .steps li::before {
-      content: counter(step); flex: 0 0 1.5rem; height: 1.5rem;
-      border-radius: 999px; background: var(--accent); color: #fff;
-      font-size: 0.8rem; font-weight: 700; display: grid; place-items: center;
-    }
-    form {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 18px; padding: 1.25rem; display: grid; gap: 1.1rem;
-      box-shadow: var(--shadow);
-    }
-    .field { display: grid; gap: 0.4rem; }
-    .field > span { font-weight: 600; font-size: 0.95rem; }
-    .hint { color: var(--muted); font-size: 0.85rem; line-height: 1.4; }
-    input[type=file], select {
-      width: 100%; padding: 0.75rem 0.85rem; border-radius: 10px;
-      border: 1px solid var(--border); background: #fff; color: var(--text);
-      font: inherit;
-    }
-    .grid2 {
-      display: grid; gap: 1rem;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    }
-    .options {
-      display: grid; gap: 0.75rem; padding: 0.9rem 1rem;
-      background: #f7f4ec; border-radius: 12px; border: 1px solid var(--border);
-    }
-    .check {
-      display: grid; grid-template-columns: auto 1fr; gap: 0.55rem 0.7rem;
-      align-items: start; cursor: pointer;
-    }
-    .check input { margin-top: 0.2rem; width: 1.05rem; height: 1.05rem; }
-    .check strong { display: block; font-size: 0.95rem; }
-    .check small { display: block; color: var(--muted); margin-top: 0.15rem; line-height: 1.35; }
-    button#go {
-      justify-self: stretch; padding: 0.9rem 1.2rem; border: 0; border-radius: 12px;
-      background: var(--accent); color: #fff; font: inherit; font-weight: 700;
-      font-size: 1.02rem; cursor: pointer;
-    }
-    button#go:hover { filter: brightness(1.05); }
-    button#go:disabled { opacity: 0.55; cursor: wait; }
-    .panel {
-      margin-top: 1.25rem; padding: 1.1rem 1.15rem; border-radius: 14px;
-      border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow);
-    }
-    .panel h2 { margin: 0 0 0.65rem; font-size: 1rem; }
-    #status {
-      margin: 0; white-space: pre-wrap; color: var(--muted);
-      font-size: 0.95rem; line-height: 1.5;
-    }
-    #status.err { color: var(--danger); }
-    #status.ok { color: var(--accent); font-weight: 600; }
-    #link { margin-top: 0.85rem; }
-    a.out {
-      display: inline-flex; align-items: center; justify-content: center;
-      padding: 0.7rem 1rem; border-radius: 10px; background: #1c2420; color: #fff;
-      font-weight: 700; text-decoration: none;
-    }
-    footer {
-      margin-top: 1.75rem; color: var(--muted); font-size: 0.85rem; line-height: 1.45;
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <header>
-      <div class="eyebrow">Chỉ chạy trên máy của bạn</div>
-      <h1>Dịch video Trung → Việt</h1>
-      <p class="lead">Chọn video có sẵn trên máy. Ứng dụng sẽ tạo phụ đề tiếng Việt; bạn có thể bật thêm lồng tiếng.</p>
-    </header>
 
-    <ol class="steps">
-      <li>Chọn file video (MP4, MOV, MKV hoặc WEBM).</li>
-      <li>Chọn tốc độ xử lý và có muốn lồng tiếng hay không.</li>
-      <li>Bấm bắt đầu, chờ xong rồi tải video kết quả.</li>
-    </ol>
 
-    <form id="form">
-      <label class="field">
-        <span>1. Video cần dịch</span>
-        <input id="video" name="video" type="file" accept=".mp4,.mov,.mkv,.webm,video/*" required />
-        <span class="hint">Dùng video bạn có quyền xử lý. Không tải lên internet.</span>
-      </label>
-
-      <div class="grid2">
-        <label class="field">
-          <span>2. Tốc độ nhận dạng giọng nói</span>
-          <select id="model" name="model">
-            <option value="tiny">Rất nhanh (chất lượng thấp hơn)</option>
-            <option value="base">Nhanh</option>
-            <option value="small" selected>Cân bằng (khuyên dùng)</option>
-            <option value="medium">Chậm hơn, chính xác hơn</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>3. Chạy trên</span>
-          <select id="device" name="device">
-            <option value="auto" selected>Tự động chọn</option>
-            <option value="cpu">Chỉ CPU</option>
-            <option value="cuda">GPU (nếu máy có)</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="options" aria-label="Tùy chọn âm thanh">
-        <span style="font-weight:600">4. Âm thanh đầu ra</span>
-        <label class="check">
-          <input id="dub" type="checkbox" />
-          <span>
-            <strong>Lồng tiếng Việt — giữ nhạc nền</strong>
-            <small>Tách lời gốc / nhạc (Demucs), thay lời bằng tiếng Việt, giữ nhạc &amp; hiệu ứng.</small>
-          </span>
-        </label>
-        <label class="check">
-          <input id="replace" type="checkbox" />
-          <span>
-            <strong>Thay toàn bộ âm thanh bằng lồng tiếng</strong>
-            <small>Bỏ cả nhạc nền gốc. Chỉ còn giọng Việt + phụ đề.</small>
-          </span>
-        </label>
-        <label class="check">
-          <input id="duck" type="checkbox" />
-          <span>
-            <strong>Không tách nhạc — chỉ làm nhỏ cả tiếng gốc</strong>
-            <small>Nhanh hơn nhưng lời gốc có thể còn nghe được dưới giọng Việt.</small>
-          </span>
-        </label>
-      </div>
-
-      <button id="go" type="submit">Bắt đầu dịch video</button>
-    </form>
-
-    <section class="panel" aria-live="polite">
-      <h2>Tiến trình</h2>
-      <p id="status">Chưa bắt đầu. Chọn video rồi bấm “Bắt đầu dịch video”.</p>
-      <div id="link"></div>
-    </section>
-
-    <footer>
-      Video kết quả lưu trong thư mục <code>output</code> của dự án.
-      Mọi bước xử lý đều ở máy bạn (địa chỉ cục bộ 127.0.0.1).
-    </footer>
-  </main>
-  <script>
-    const form = document.getElementById('form');
-    const statusEl = document.getElementById('status');
-    const linkEl = document.getElementById('link');
-    const go = document.getElementById('go');
-    const dubEl = document.getElementById('dub');
-    const replaceEl = document.getElementById('replace');
-    const duckEl = document.getElementById('duck');
-    let timer = null;
-
-    const STAGE_VI = {
-      queued: 'Đang chờ xử lý',
-      validate: 'Đang kiểm tra video',
-      audio: 'Đang tách âm thanh',
-      transcribe: 'Đang nhận dạng tiếng Trung',
-      translate: 'Đang dịch sang tiếng Việt',
-      subtitle: 'Đang tạo phụ đề',
-      tts: 'Đang tạo giọng đọc tiếng Việt',
-      separate: 'Đang tách nhạc nền / lời gốc',
-      render: 'Đang ghép video cuối',
-      done: 'Hoàn tất',
-    };
-
-    const STATUS_VI = {
-      pending: 'Chờ chạy',
-      running: 'Đang chạy',
-      done: 'Xong',
-      error: 'Lỗi',
-    };
-
-    function setStatus(text, cls) {
-      statusEl.className = cls || '';
-      statusEl.textContent = text;
-    }
-
-    function detailMessage(detail) {
-      if (!detail) return 'Không rõ lỗi.';
-      if (typeof detail === 'string') return detail;
-      try { return JSON.stringify(detail); } catch (_) { return String(detail); }
-    }
-
-    async function poll(jobId) {
-      const res = await fetch('/api/jobs/' + encodeURIComponent(jobId));
-      const data = await res.json();
-      if (!res.ok) throw new Error(detailMessage(data.detail) || 'Không đọc được tiến trình.');
-
-      const statusVi = STATUS_VI[data.status] || data.status;
-      const stageVi = STAGE_VI[data.stage] || data.stage || '—';
-      const lines = [
-        'Mã phiên: ' + data.job_id,
-        'Trạng thái: ' + statusVi + (data.running ? ' (đang xử lý)' : ''),
-        'Bước hiện tại: ' + stageVi,
-      ];
-      if (data.error) lines.push('Chi tiết lỗi: ' + data.error);
-      if (data.output && data.status === 'done') lines.push('File kết quả đã sẵn sàng.');
-
-      setStatus(
-        lines.join('\\n'),
-        data.status === 'error' ? 'err' : (data.status === 'done' ? 'ok' : '')
-      );
-
-      if (data.output_ready) {
-        linkEl.innerHTML =
-          '<a class="out" href="/api/jobs/' + encodeURIComponent(jobId) + '/output">' +
-          'Tải video đã dịch</a>';
-        go.disabled = false;
-        if (timer) clearInterval(timer);
-        return;
-      }
-      if (data.status === 'error') {
-        go.disabled = false;
-        if (timer) clearInterval(timer);
-      }
-    }
-
-    dubEl.addEventListener('change', () => {
-      if (!dubEl.checked) {
-        replaceEl.checked = false;
-        duckEl.checked = false;
-      }
-    });
-    replaceEl.addEventListener('change', () => {
-      if (replaceEl.checked) {
-        dubEl.checked = true;
-        duckEl.checked = false;
-      }
-    });
-    duckEl.addEventListener('change', () => {
-      if (duckEl.checked) {
-        dubEl.checked = true;
-        replaceEl.checked = false;
-      }
-    });
-
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const file = document.getElementById('video').files[0];
-      if (!file) {
-        setStatus('Hãy chọn một file video trước.', 'err');
-        return;
-      }
-      if ((replaceEl.checked || duckEl.checked) && !dubEl.checked) {
-        setStatus('Hãy bật “Lồng tiếng Việt” trước.', 'err');
-        return;
-      }
-
-      linkEl.innerHTML = '';
-      go.disabled = true;
-      setStatus('Đang đưa video vào hàng xử lý…', '');
-
-      const fd = new FormData();
-      fd.append('video', file);
-      fd.append('model', document.getElementById('model').value);
-      fd.append('device', document.getElementById('device').value);
-      fd.append('dub', dubEl.checked ? 'true' : 'false');
-      fd.append('replace_audio', replaceEl.checked ? 'true' : 'false');
-      fd.append('duck_original', duckEl.checked ? 'true' : 'false');
-
-      try {
-        const res = await fetch('/api/jobs', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(detailMessage(data.detail) || 'Không bắt đầu được.');
-        setStatus(
-          'Đã nhận video.\\nMã phiên: ' + data.job_id + '\\nĐang xử lý, vui lòng chờ…',
-          ''
-        );
-        if (timer) clearInterval(timer);
-        timer = setInterval(() => {
-          poll(data.job_id).catch((err) => setStatus(String(err.message || err), 'err'));
-        }, 1500);
-        await poll(data.job_id);
-      } catch (err) {
-        setStatus(String(err.message || err), 'err');
-        go.disabled = false;
-      }
-    });
-  </script>
-</body>
-</html>
-"""
 
 
 def main(argv: list[str] | None = None) -> int:

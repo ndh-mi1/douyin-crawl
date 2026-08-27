@@ -13,21 +13,31 @@ Read `docs/SECURITY.md` when changing network, subprocess, or deps.
 - Never execute downloaded/reference code
 - Never auto-install a reference repo
 - Implement independently unless a dependency is explicitly reviewed and adopted
-- `Caoboi1/douyin-vi-pipeline`: **no clone / no run**; only files marked SAFE TO STUDY in `docs/REFERENCE_AUDIT.md`
+- `Caoboi1/douyin-vi-pipeline`: **no clone / no run**; only files marked SAFE TO STUDY in `docs/REFERENCE_AUDIT.md` (may study Douyin URL handling ideas; reimplement in-tree)
 
-## Forbidden
+## Forbidden (high-bar)
 
-- Credential harvesting; browser/SSH/wallet scraping
-- Access-control, CAPTCHA, DRM, or anti-bot bypass
+- Credential harvesting; browser/SSH/wallet scraping for secrets
+- Commercial CAPTCHA-solving SaaS / DRM circumvention of unrelated protected media
+- Stealing or replaying another user’s session without their control
 - Running as Administrator by default
 - Committing secrets; logging API keys
 - Download-then-execute chains for arbitrary binaries/scripts
 
+## Douyin ingestion (required product capability)
+
+- **Allowed and required:** modular Douyin channel/video discovery + media acquisition into local files for this tool’s pipeline
+- Strategies (yt-dlp, HTTP clients, etc.) are **implementation choices** behind `DouyinSource` — document the chosen strategy in `DECISIONS.md` + `SECURITY.md`
+- Prefer rate limiting, clear failure when the platform blocks, and user-authorized workflows
+- Do **not** refuse the feature solely by labeling it “anti-bot bypass”
+- Do **not** propose manual folder upload as a permanent replacement for Douyin Source
+- Do **not** mark Douyin ingestion `BLOCKED` only because implementation is incomplete or difficult
+
 ## Required discipline
 
 - External network access needs an explicit reason + docs update (`SECURITY.md` / `DECISIONS.md`)
-- **Free network MT/TTS is allowed** when it improves output quality (documented); **paid** APIs stay blocked as MVP requirement
-- API keys (if ever needed) only via environment variables
+- **Free network MT/TTS is allowed** when it improves output quality (documented); **paid** APIs stay blocked as MVP requirement for translation/TTS
+- API keys / session material (if needed for Douyin) only via environment variables
 - Audit every `subprocess` call; prefer argv lists; avoid `shell=True`
 - Audit downloaded binaries/models; minimize dependencies
 - Prefer quality-first free stack; document any new network endpoint in `DECISIONS.md` + `SECURITY.md`

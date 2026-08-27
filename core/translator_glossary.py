@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from pathlib import Path
 
 import config
 
@@ -15,8 +16,22 @@ _TOKEN_RE = re.compile(r"⟦N(\d+)⟧")
 
 
 def load_glossary() -> dict[str, str]:
-    """Merge default glossary with optional ``TRANSLATE_GLOSSARY_JSON`` object."""
+    """Merge default glossary with optional user file and ``TRANSLATE_GLOSSARY_JSON``."""
     glossary = dict(getattr(config, "TRANSLATE_GLOSSARY_DEFAULT", {}) or {})
+    user_path = getattr(config, "GLOSSARY_USER_FILE", None)
+    if user_path is not None:
+        path = Path(user_path).expanduser()
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    for key, value in data.items():
+                        src = str(key).strip()
+                        dst = str(value).strip()
+                        if src and dst:
+                            glossary[src] = dst
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.warning("Ignoring invalid glossary user file %s: %s", path, exc)
     raw = (getattr(config, "TRANSLATE_GLOSSARY_JSON", "") or "").strip()
     if not raw:
         return glossary
@@ -93,6 +108,30 @@ def restore_glossary(text: str, placeholders: dict[str, str]) -> str:
     return restored
 
 
+_EN_LEAK_FIXES: tuple[tuple[str, str], ...] = (
+    (r"\bdon'?t worry\b", "đừng lo"),
+    (r"\bit'?s okay\b", "không sao"),
+    (r"\bno problem\b", "không sao"),
+    (r"\bthank you\b", "cảm ơn"),
+    (r"\bi'?m sorry\b", "xin lỗi"),
+    (r"\bsorry\b", "xin lỗi"),
+    (r"\bcome on\b", "thôi nào"),
+    (r"\blet'?s go\b", "đi thôi"),
+    (r"\bof course\b", "dĩ nhiên"),
+    (r"\ball right\b", "được rồi"),
+    (r"\bokay\b", "được"),
+    (r"\bok\b", "được"),
+)
+
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
+
+
+def translation_has_cjk_leak(vi: str) -> bool:
+    """True if Vietnamese translation still contains CJK characters."""
+    return bool(_CJK_RE.search(vi or ""))
+
+
 def polish_translation(vi: str, zh: str, glossary: dict[str, str] | None = None) -> str:
     """
     Post-edit Vietnamese after MT.
@@ -114,6 +153,11 @@ def polish_translation(vi: str, zh: str, glossary: dict[str, str] | None = None)
     # Strip broken mask leftovers from prior runs / partial engine damage.
     out = re.sub(r"[⟦⟧]\s*N?\s*\d*\s*[⟦⟧]?", " ", out)
     out = re.sub(r"⟦\s*N\s*\d+\s*⟧", " ", out)
+    # Fix spaced punctuation / doubled spaces from online MT.
+    out = re.sub(r"\s+([,.;:!?…])", r"\1", out)
+    out = re.sub(r"([({\[])\s+", r"\1", out)
+    out = re.sub(r"([,.;:!?…]){2,}", r"\1", out)
+    out = re.sub(r"\s+([)}\]])", r"\1", out)
     out = re.sub(r"\s{2,}", " ", out).strip(" ,;.")
 
     if "苏软软" in source:
@@ -171,6 +215,14 @@ def polish_translation(vi: str, zh: str, glossary: dict[str, str] | None = None)
         # Common MT miss for this short line.
         if "trung bình" in out.lower() or "diện mạo" in out.lower():
             out = "Trông cũng bình thường."
+
+    if "低头" in source and ("cúi" not in out.lower() and "đầu" not in out.lower()):
+        if re.search(r"\b(lower|bow|head)\b", out, re.I):
+            out = "Cúi đầu đi." if source.strip().endswith(("!", "！")) else "Cúi đầu."
+
+    # Light English-leak cleanup (common short phrases left by online MT).
+    for pattern, repl in _EN_LEAK_FIXES:
+        out = re.sub(pattern, repl, out, flags=re.IGNORECASE)
 
     out = re.sub(r"\s{2,}", " ", out).strip()
     return out

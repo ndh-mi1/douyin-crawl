@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import config
@@ -20,6 +21,14 @@ from core.transcriber import TranscriptSegment
 logger = logging.getLogger(__name__)
 
 SynthesizeFn = Callable[[str, Path], Path]
+
+
+@dataclass(frozen=True)
+class DubTrackResult:
+    """Dub WAV plus subtitle timings that match spoken audio."""
+
+    path: Path
+    timed_segments: list[TranscriptSegment]
 
 
 def _safe_cmd_for_log(cmd: list[str]) -> str:
@@ -196,10 +205,59 @@ def _ffmpeg_to_wav(src: Path, dest: Path) -> Path:
     return dest.resolve()
 
 
+def _write_silent_wav(
+    dest: Path,
+    *,
+    duration: float = 0.35,
+    sample_rate: int = 24000,
+) -> Path:
+    """Write a short silent mono WAV (used when Edge TTS skips a failed line)."""
+    if dest.exists():
+        dest.unlink()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = require_ffmpeg()
+    dur = max(0.05, float(duration))
+    rate = max(8000, int(sample_rate))
+    cmd = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-t",
+        f"{dur:.3f}",
+        "-i",
+        f"anullsrc=r={rate}:cl=mono",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        str(dest.resolve()),
+    ]
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        shell=False,
+    )
+    if result.returncode != 0 or not dest.is_file():
+        raise TTSError(
+            f"Unable to write silent WAV placeholder: {dest}"
+            + (f" ({(result.stderr or '').strip()})" if result.stderr else "")
+        )
+    return dest.resolve()
+
+
 def _synthesize_edge_batch(
     items: list[tuple[str, Path]],
     *,
     voice: str | None = None,
+    rate: str | None = None,
+    pitch: str | None = None,
 ) -> None:
     """Synthesize utterances with Microsoft Edge neural TTS (network, free)."""
     if not items:
@@ -214,14 +272,14 @@ def _synthesize_edge_batch(
     import asyncio
 
     voice_id = (voice or config.TTS_EDGE_VOICE or "vi-VN-NamMinhNeural").strip()
-    rate = (config.TTS_EDGE_RATE or "+0%").strip() or "+0%"
-    pitch = (config.TTS_EDGE_PITCH or "+0Hz").strip() or "+0Hz"
+    edge_rate = (rate or config.TTS_EDGE_RATE or "+0%").strip() or "+0%"
+    edge_pitch = (pitch or config.TTS_EDGE_PITCH or "+0Hz").strip() or "+0Hz"
     logger.info(
         "Edge TTS batch: %s utterances (voice=%s rate=%s pitch=%s)",
         len(items),
         voice_id,
-        rate,
-        pitch,
+        edge_rate,
+        edge_pitch,
     )
 
     async def _run_one(text: str, destination: Path) -> None:
@@ -231,16 +289,18 @@ def _synthesize_edge_batch(
         mp3_path = destination.with_suffix(".mp3")
         if mp3_path.exists():
             mp3_path.unlink()
+        preview = (text[:60] + "…") if len(text) > 60 else text
         try:
             communicate = edge_tts.Communicate(
                 text,
                 voice_id,
-                rate=rate,
-                pitch=pitch,
+                rate=edge_rate,
+                pitch=edge_pitch,
             )
             await communicate.save(str(mp3_path.resolve()))
         except Exception as exc:  # noqa: BLE001
             # One retry after a short pause (transient Edge / empty-audio glitches).
+            logger.warning("Edge TTS fail (will retry) for %r: %s", preview, exc)
             await asyncio.sleep(0.8)
             try:
                 if mp3_path.exists():
@@ -248,16 +308,20 @@ def _synthesize_edge_batch(
                 communicate = edge_tts.Communicate(
                     text,
                     voice_id,
-                    rate=rate,
-                    pitch=pitch,
+                    rate=edge_rate,
+                    pitch=edge_pitch,
                 )
                 await communicate.save(str(mp3_path.resolve()))
             except Exception as retry_exc:  # noqa: BLE001
-                raise TTSError(
-                    f"Edge TTS failed for voice '{voice_id}': {retry_exc}"
-                ) from retry_exc
+                logger.error(
+                    "Edge TTS skip after retry for %r: %s", preview, retry_exc
+                )
+                _write_silent_wav(destination, duration=0.35, sample_rate=24000)
+                return
         if not mp3_path.is_file() or mp3_path.stat().st_size <= 0:
-            raise TTSError(f"Edge TTS produced empty MP3: {mp3_path}")
+            logger.error("Edge TTS empty MP3 for %r; writing silence", preview)
+            _write_silent_wav(destination, duration=0.35, sample_rate=24000)
+            return
         try:
             _ffmpeg_to_wav(mp3_path, destination)
         finally:
@@ -689,18 +753,21 @@ def _schedule_natural_clips(
     *,
     total_duration: float,
     max_tempo: float,
-) -> list[tuple[float, Path]]:
+) -> list[tuple[float, float, Path]]:
     """
     Place TTS clips near subtitle starts without chopping words.
 
     Prefer natural speaking rate. Spill into gaps before the next segment.
     Only apply mild ``atempo`` (capped by ``max_tempo``). If still too long,
     allow overflow so speech stays complete instead of chipmunk/garble.
+
+    Returns ``(start, end, fitted_wav)`` for each clip (end = start + duration).
     """
-    placed: list[tuple[float, Path]] = []
+    placed: list[tuple[float, float, Path]] = []
     cursor_end = 0.0
     pad = 0.04
     n = len(items)
+    backlog_cap = float(getattr(config, "TTS_MAX_TEMPO_BACKLOG", 1.35))
 
     for index, (seg, raw_path, fit_path) in enumerate(items):
         if fit_path.exists():
@@ -713,12 +780,18 @@ def _schedule_natural_clips(
         )
         hard_end = max(next_start - pad, preferred_start + 0.05)
         earliest = cursor_end
+        # How far the spoken timeline has drifted past the original ZH cue.
+        backlog = max(0.0, earliest - preferred_start)
+        # Raise tempo slightly when backlog grows (still capped ~1.35).
+        boost = min(0.15, backlog * 0.08) if backlog > 0.35 else 0.0
+        eff_max = min(backlog_cap, max(float(max_tempo), float(max_tempo) + boost))
 
         if dur <= 0:
             shutil.copy2(raw_path, fit_path)
             start = max(preferred_start, earliest)
-            placed.append((start, fit_path.resolve()))
-            cursor_end = start + 0.05
+            end = start + 0.05
+            placed.append((start, end, fit_path.resolve()))
+            cursor_end = end + pad
             continue
 
         start = max(preferred_start, earliest)
@@ -727,34 +800,38 @@ def _schedule_natural_clips(
         # Enough room at preferred (or delayed) start — keep natural pace.
         if window >= dur * 0.98:
             fitted = _apply_atempo(raw_path, fit_path, 1.0)
-            end = start + get_media_duration(fitted)
+            audio_end = start + get_media_duration(fitted)
         else:
             # Pull earlier into the gap after the previous utterance.
             pull_window = hard_end - earliest
             if pull_window >= dur * 0.98 and earliest < preferred_start:
                 start = earliest
                 fitted = _apply_atempo(raw_path, fit_path, 1.0)
-                end = start + get_media_duration(fitted)
+                audio_end = start + get_media_duration(fitted)
             else:
-                # Mild speed-up only; never exceed max_tempo (prefer overflow).
-                usable = max(pull_window if pull_window > 0.05 else window, 0.05)
+                # Mild speed-up only; never exceed eff_max (prefer overflow).
                 start = earliest if pull_window >= window else start
                 usable = max(hard_end - start, 0.05)
                 needed = dur / usable
-                speed = min(max(needed, 1.0), max(1.0, max_tempo))
+                speed = min(max(needed, 1.0), max(1.0, eff_max))
                 fitted = _apply_atempo(raw_path, fit_path, speed)
-                end = start + get_media_duration(fitted)
-                if needed > max_tempo + 0.02:
+                audio_end = start + get_media_duration(fitted)
+                if needed > eff_max + 0.02:
                     logger.warning(
-                        "TTS segment %s overflows slot (need %.2fx, cap %.2fx); "
-                        "keeping full speech for intelligibility.",
+                        "TTS segment %s overflows slot (need %.2fx, cap %.2fx, "
+                        "backlog=%.2fs); keeping full speech for intelligibility.",
                         index,
                         needed,
-                        max_tempo,
+                        eff_max,
+                        backlog,
                     )
 
-        placed.append((start, fitted))
-        cursor_end = end + pad
+        # Subtitle end matches spoken audio (clamped to media length).
+        end = min(audio_end, float(total_duration))
+        if end <= start:
+            end = min(start + 0.05, float(total_duration))
+        placed.append((start, end, fitted))
+        cursor_end = audio_end + pad
         logger.info(
             "TTS segment %s @ %.2f–%.2f (audio %.2f–%.2f) → %s",
             index,
@@ -860,13 +937,15 @@ def build_dub_track(
     synthesize: SynthesizeFn | None = None,
     sample_rate: int | None = None,
     max_tempo: float | None = None,
-) -> Path:
+    edge_rate: str | None = None,
+) -> DubTrackResult:
     """
     Synthesize Vietnamese speech per translated segment and build one WAV timeline.
 
     Timing prefers each segment's `start`, keeps natural speaking rate, spills into
     gaps before the next line, and only mildly speeds up (capped by `TTS_MAX_TEMPO`).
-    Incomplete/chipmunk speech from hard slot-fitting is intentionally avoided.
+    Returns the dub WAV plus ``timed_segments`` whose start/end match spoken audio
+    (use these for ASS so subtitles stay in sync with the voice).
     """
     destination = Path(output_path).expanduser()
     if destination.exists():
@@ -913,7 +992,10 @@ def build_dub_track(
         raw_targets.append((text, raw_path, seg, fit_path))
 
     if synthesize is None and resolve_tts_backend() == "edge":
-        _synthesize_edge_batch([(text, raw) for text, raw, _, _ in raw_targets])
+        _synthesize_edge_batch(
+            [(text, raw) for text, raw, _, _ in raw_targets],
+            rate=edge_rate,
+        )
     elif synthesize is None and resolve_tts_backend() == "piper":
         _synthesize_piper_batch([(text, raw) for text, raw, _, _ in raw_targets])
     elif synthesize is None and resolve_tts_backend() == "espeak":
@@ -957,9 +1039,25 @@ def build_dub_track(
         max_tempo=float(tempo_cap),
     )
 
-    return _assemble_timeline(
-        placed,
+    assemble_clips = [(start, path) for start, _end, path in placed]
+    dub_path = _assemble_timeline(
+        assemble_clips,
         destination,
         duration,
         sample_rate=int(rate),
     )
+
+    timed: list[TranscriptSegment] = []
+    for (text, _raw, seg, _fit), (start, end, _path) in zip(
+        raw_targets, placed, strict=True
+    ):
+        timed.append(
+            TranscriptSegment(
+                start=float(start),
+                end=float(end),
+                text=seg.text,
+                translation=text,
+            )
+        )
+
+    return DubTrackResult(path=dub_path, timed_segments=timed)

@@ -39,6 +39,52 @@ def test_glossary_mask_restore_roundtrip() -> None:
     ).lower()
 
 
+def test_polish_collapses_repeated_punctuation() -> None:
+    from core.translator_glossary import polish_translation
+
+    out = polish_translation("Xin lỗi,, bạn.", "对不起。", {})
+    assert ",," not in out
+    assert ".." not in out
+
+
+def test_translation_has_cjk_leak() -> None:
+    from core.translator_glossary import translation_has_cjk_leak
+
+    assert translation_has_cjk_leak("Tổng Lục 你好")
+    assert not translation_has_cjk_leak("Tổng Lục.")
+
+
+def test_load_glossary_merges_user_file(tmp_path, monkeypatch) -> None:
+    import config
+    from core.translator_glossary import load_glossary
+
+    user = tmp_path / "glossary_user.json"
+    user.write_text('{"测试": "thử nghiệm"}', encoding="utf-8")
+    monkeypatch.setattr(config, "GLOSSARY_USER_FILE", user)
+    gloss = load_glossary()
+    assert gloss.get("测试") == "thử nghiệm"
+
+
+def test_translate_segments_adds_context_for_cascade() -> None:
+    from core.translator import CascadeTranslator, translate_segments
+
+    calls: list[str] = []
+
+    class TrackFake(FakeTranslator):
+        def translate(self, text: str) -> str:
+            calls.append(text)
+            return "vi"
+
+    cascade = CascadeTranslator([TrackFake()])
+    segments = [
+        TranscriptSegment(0.0, 1.0, "你好"),
+        TranscriptSegment(1.0, 2.0, "世界"),
+    ]
+    translate_segments(segments, translator=cascade, chunk_chars=0)
+    assert len(calls) >= 2
+    assert "上文" in calls[1]
+
+
 def test_translate_segments_preserves_timing_and_source() -> None:
     segments = [
         TranscriptSegment(0.0, 1.0, "你好"),

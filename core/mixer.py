@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import config
+from core.audio_mix import build_dub_mix_filter
 from core.errors import RenderError, VideoInputError
 from core.ffmpeg_utils import require_ffmpeg
 
@@ -29,7 +30,8 @@ def mix_dub_audio(
     Mix original media audio with a dub WAV into one PCM WAV.
 
     `original_path` may be a video or audio file (FFmpeg reads its audio stream).
-    Volumes default to `DUB_ORIGINAL_VOLUME` / `DUB_TTS_VOLUME`.
+    Volumes default to bed/original and dub config (see ``MUSIC_BED_VOLUME`` /
+    ``DUB_TTS_VOLUME`` / ``DUB_ORIGINAL_VOLUME`` depending on caller).
     """
     original = Path(original_path).expanduser()
     dub = Path(dub_path).expanduser()
@@ -61,16 +63,10 @@ def mix_dub_audio(
         else float(original_volume)
     )
     dvol = config.DUB_TTS_VOLUME if dub_volume is None else float(dub_volume)
-    ovol = max(0.0, min(2.0, ovol))
-    dvol = max(0.0, min(2.0, dvol))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = require_ffmpeg()
-    graph = (
-        f"[0:a]volume={ovol}[a0];"
-        f"[1:a]volume={dvol}[a1];"
-        f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
-    )
+    graph = build_dub_mix_filter(ovol, dvol)
     cmd = [
         ffmpeg,
         "-hide_banner",
@@ -86,6 +82,8 @@ def mix_dub_audio(
         "[aout]",
         "-c:a",
         "pcm_s16le",
+        "-ar",
+        str(max(8000, int(config.OUTPUT_AUDIO_SAMPLE_RATE or 48000))),
         "-n",
         str(destination.resolve()),
     ]

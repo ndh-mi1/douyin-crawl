@@ -1,0 +1,174 @@
+"""Tests for Douyin URL resolver + ingest facade (mocked acquisition)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from core.douyin_source.discovery import discover_videos
+from core.douyin_source.resolver import (
+    extract_douyin_url,
+    is_douyin_note_url,
+    is_douyin_url,
+    resolve_douyin_url,
+)
+from core.douyin_source.service import ingest_douyin_url
+from core.douyin_source.state import load_state, mark_ingested, was_ingested
+from core.douyin_source.strategies.base import MediaAcquisitionStrategy
+from core.douyin_source.types import AcquireResult, DouyinVideoMeta, ResolvedTarget
+from core.errors import DouyinSourceError
+
+
+def test_is_douyin_url() -> None:
+    assert is_douyin_url("https://www.douyin.com/video/7123456789")
+    assert is_douyin_url("https://v.douyin.com/AbCdEf/")
+    assert not is_douyin_url("https://cdn.example.com/a.mp4")
+    assert not is_douyin_url("input/x.mp4")
+
+
+def test_extract_from_share_paste() -> None:
+    paste = (
+        "3.05 09/08 dNw:/ :4pm C@H.VL 妆教来喽 # 新手化妆教程 "
+        "# 一些适合淡人的彩妆 # 交出我的人生腮红 # 媚女风  "
+        "https://v.douyin.com/oUxfnWQ87eo/ "
+        "复制此链接，打开Dou音搜索，直接观看视频"
+    )
+    found = extract_douyin_url(paste)
+    assert found == "https://v.douyin.com/oUxfnWQ87eo"
+    assert is_douyin_url(paste)
+    target = resolve_douyin_url(paste)
+    assert target.kind == "video"
+    assert target.raw_url == "https://v.douyin.com/oUxfnWQ87eo"
+
+
+def test_extract_rejects_text_without_url() -> None:
+    assert extract_douyin_url("妆教来喽 #新手化妆教程 复制此链接") is None
+    with pytest.raises(DouyinSourceError):
+        resolve_douyin_url("chỉ chữ không có link")
+
+
+def test_note_url_rejected() -> None:
+    note = "https://www.douyin.com/note/7124988519021399299"
+    assert is_douyin_note_url(note)
+    with pytest.raises(DouyinSourceError, match="NOTE"):
+        resolve_douyin_url(note)
+
+
+def test_resolve_video_url() -> None:
+    target = resolve_douyin_url("https://www.douyin.com/video/7123456789012345678")
+    assert target.kind == "video"
+    assert target.video_id == "7123456789012345678"
+
+
+def test_resolve_user_url() -> None:
+    target = resolve_douyin_url(
+        "https://www.douyin.com/user/MS4wLjABAAAA_example_sec_uid_value"
+    )
+    assert target.kind == "account"
+    assert target.account is not None
+    assert target.account.sec_uid is not None
+
+
+def test_resolve_rejects_non_douyin() -> None:
+    with pytest.raises(DouyinSourceError):
+        resolve_douyin_url("https://www.youtube.com/watch?v=abc")
+
+
+def test_state_dedupe(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    assert not was_ingested("vid1", path=path)
+    mark_ingested("vid1", path=path)
+    assert was_ingested("vid1", path=path)
+    loaded = load_state(path)
+    assert "vid1" in loaded["ingested_ids"]
+
+
+class FakeStrategy(MediaAcquisitionStrategy):
+    name = "fake"
+
+    def acquire(self, meta: DouyinVideoMeta, *, work_dir: Path) -> AcquireResult:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        dest = work_dir / f"{meta.video_id}.mp4"
+        dest.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        return AcquireResult(meta=meta, local_path=dest)
+
+
+def test_ingest_single_video_mocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "core.douyin_source.strategies.ytdlp.validate_video_input",
+        lambda p, check_ffmpeg=True: Path(p).resolve(),
+    )
+    # FakeStrategy writes file; ingest calls validate via strategy — our Fake
+    # skips validate. Patch service mark only.
+    out = tmp_path / "out"
+    state = tmp_path / "state.json"
+    url = "https://www.douyin.com/video/7111111111111111111"
+    results = ingest_douyin_url(
+        url,
+        limit=1,
+        out_dir=out,
+        strategy=FakeStrategy(),
+        state_path=state,
+    )
+    assert len(results) == 1
+    assert results[0].local_path.is_file()
+    assert was_ingested("7111111111111111111", path=state)
+
+
+def test_discover_short_link_skips_listing() -> None:
+    target = ResolvedTarget(
+        kind="video",
+        raw_url="https://v.douyin.com/oUxfnWQ87eo",
+        video_id=None,
+    )
+    metas = discover_videos(target, limit=1)
+    assert len(metas) == 1
+    assert metas[0].webpage_url == "https://v.douyin.com/oUxfnWQ87eo"
+
+
+def test_cookies_args_file_xor_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.douyin_source.strategies import ytdlp as ytdlp_mod
+
+    cookies = tmp_path / "douyin_cookies.txt"
+    cookies.write_text("# Netscape\n", encoding="utf-8")
+    monkeypatch.setattr(ytdlp_mod.config, "TEMP_DIR", tmp_path)
+    monkeypatch.setattr(ytdlp_mod.config, "DOUYIN_COOKIES_FILE", "")
+    monkeypatch.setattr(ytdlp_mod.config, "DOUYIN_COOKIES_FROM_BROWSER", "edge")
+    monkeypatch.delenv("DOUYIN_COOKIES_FILE", raising=False)
+    monkeypatch.delenv("DOUYIN_COOKIES_FROM_BROWSER", raising=False)
+    args = ytdlp_mod._cookies_args()
+    assert args[:2] == ["--cookies", str(cookies.resolve())]
+    assert "--cookies-from-browser" not in args
+
+
+def test_cookies_failure_message_mentions_env() -> None:
+    from core.douyin_source.strategies import ytdlp as ytdlp_mod
+
+    msg = ytdlp_mod._format_yt_dlp_failure(
+        "list Douyin entries",
+        "ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271",
+    )
+    assert "export_douyin_cookies" in msg or "douyin_cookies.txt" in msg
+
+
+def test_extract_flat_entries_mocked() -> None:
+    from core.douyin_source.strategies import ytdlp as ytdlp_mod
+
+    class FakeProc:
+        returncode = 0
+        stdout = '{"entries":[{"id":"a1","title":"t1","webpage_url":"https://www.douyin.com/video/a1"}]}'
+        stderr = ""
+
+    with patch.object(ytdlp_mod, "_run_yt_dlp", return_value=FakeProc()):
+        metas = ytdlp_mod.extract_flat_entries(
+            "https://www.douyin.com/user/MS4w",
+            limit=4,
+        )
+    assert len(metas) == 1
+    assert metas[0].video_id == "a1"

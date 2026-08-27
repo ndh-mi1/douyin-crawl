@@ -9,7 +9,8 @@ Roadmap for the Vietnamese video translation and dubbing pipeline.
 1. **Output quality (“xịn”)** over offline purity.
 2. **Free** backends only for the default path (no paid API keys).
 3. **Network OK** when free and it improves MT/TTS quality.
-4. Local file input mandatory; no anti-bot bypass; no Docker/DB for MVP.
+4. **Douyin ingestion is mandatory** (modular Source); local file input remains supported.
+5. No Docker/DB for MVP; no credential harvesting; no commercial CAPTCHA SaaS.
 
 ## MVP definition
 
@@ -122,9 +123,9 @@ Local file input is mandatory and must work without any URL downloader.
 
 ## Phase 11 — Optional URL input / download source
 
-**Goal:** Optional `VideoSource` for **publicly accessible / user-authorized** URLs only.
+**Goal:** Optional `VideoSource` for direct HTTP(S) media URLs (helper).
 
-**Hard constraints:** No auth/CAPTCHA/DRM/anti-bot bypass. Fail clearly when content is not normally downloadable. Pipeline must not depend on a specific downloader.
+**Status:** COMPLETE (2026-08-27) — `DirectUrlSource` + `resolve_to_local_video()`. Generic direct media only. **Douyin watch/channel URLs are handled by Phase 13 (Douyin Source), not by refusing them forever.**
 
 ---
 
@@ -132,11 +133,40 @@ Local file input is mandatory and must work without any URL downloader.
 
 **Goal:** Process multiple local files with isolated job dirs and simple status JSON (no DB).
 
+**Status:** COMPLETE (2026-08-27) — `core/batch.py` + CLI `--batch` / `--batch-dir`.
+
+---
+
+## Phase 13 — Douyin Source (mandatory)
+
+**Goal:** Given a Douyin account/channel/video URL, discover and acquire videos into local files, then feed the existing pipeline.
+
+**Flow:**
+
+```text
+Douyin Source → Channel/Account discovery → Video discovery
+  → Video metadata → Media acquisition → Validation → Pipeline
+```
+
+**Constraints:** Modular strategies; pipeline stays strategy-agnostic; document ToS/rate-limit risks; fail clearly on platform blocks. Do not mark this phase `BLOCKED` only because implementation is incomplete.
+
+**Status:** COMPLETE (2026-08-27) — `core/douyin_source/` + yt-dlp strategy; CLI/UI wired. Live Douyin e2e verified with cookies file (see `PROGRESS.md`).
+
+---
+
+## Phase 14 — UI polish + output quality (“xịn”)
+
+**Goal:** Optimize local Web UI (aesthetics + UX) and pipeline output quality (subs, MT, TTS, mix) without paid APIs.
+
+**Plan:** `docs/PHASE14_PLAN.md` (workstreams A–G, sub-phases 14.1–14.4, acceptance criteria).
+
+**Status:** COMPLETE (2026-08-27) — see `PROGRESS.md` Phase 14 entries. Manual listen-check optional.
+
 ---
 
 ## Explicit non-goals (MVP)
 
 - Docker, Redis, Celery, database
-- Paid cloud APIs as required path
-- Bypassing platform protections
+- Paid cloud APIs as required path for MT/TTS
+- Replacing Douyin Source with manual-upload-only as the product
 - Over-engineered distributed architecture

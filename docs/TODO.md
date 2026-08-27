@@ -4,15 +4,21 @@ Keep tasks granular. Never mark complete without verification recorded in `PROGR
 
 ## NOW
 
-- [ ] Phase 11: Optional URL `VideoSource`
-- [ ] Phase 12: Batch
+- [ ] Cấu hình `GEMINI_API_KEY` + link kênh trên `#/pc-setup/daily`, chạy thử 1 ngày
+- [ ] User listen-check output feed vs thủ công
 
-## NEXT (quality — free network OK)
+## NEXT (Phase 15)
 
-- [ ] User listen/read-check: `output/download_dub_vi.mp4` (NamMinh + MyMemory + keep-music)
-- [ ] Optional: expand `TRANSLATE_GLOSSARY_*` / polish rules for series names
-- [ ] Optional: if Google MT works on user’s network, compare vs MyMemory and keep the better free default
-- [ ] Optional: CUDA Whisper if cuBLAS stack fixed (speed, not required for quality)
+- [x] UI PC.Setup — 2 tab, dịch & xem gộp list+player (2026-08-28)
+- [ ] Feed progress UI khi pipeline tuần tự (Demucs lâu)
+- [ ] Sub-routes `#/pages/…` cho nhiều trang nội dung
+- [ ] Gemini retry / rate-limit handling
+
+## NEXT (optional)
+
+- [ ] Optional: CUDA Whisper (speed)
+- [ ] Optional: fix Demucs/lameenc on Windows App Control
+- [ ] Retry-with-duck button on Demucs error (UI shortcut — B9)
 
 ## LATER
 
@@ -21,17 +27,16 @@ Keep tasks granular. Never mark complete without verification recorded in `PROGR
 
 ## DONE
 
-- [x] Phases 0–10 (incl. FastAPI UI `webui.py` on 127.0.0.1)
-- [x] Expand README e2e (`--dub`, jobs, lockfile, UI)
-- [x] Phases 0–9 (pipeline job JSON + CLI polish + requirements.lock)
-- [x] Phases 6–7: mix/dub (keep-music Demucs)
-- [x] Real e2e subtitled + dub smoke (`output/download_vi.mp4`, `output/download_dub_vi.mp4`)
-- [x] Default TTS: **edge-tts** `vi-VN-NamMinhNeural` (free network)
-- [x] Default MT: **MyMemory** + name polish (Argos offline fallback)
-- [x] Unlock Windows SAPI **Microsoft An** (elevated OneCore → Speech Tokens copy)
-- [x] Product policy locked: **free + quality-first; offline optional** (2026-08-26)
+- [x] F5 / thư viện: nút **Theo dõi** + auto-reconnect poll job `running` (2026-08-27)
+- [x] Douyin e2e #2 keep-music + review → `dy_7675829736165084468_vi.mp4` (2026-08-27)
+- [x] **Phase 14** UI + output quality (2026-08-27): health, presets, review filter/timeline/seek, mobile tabs, glossary API, 9:16 subs, MT context, mix sliders, library filter, video preview fix
+- [x] **14.1** Health bar, preset, stale library, CJK highlight, glossary user file (2026-08-27)
+- [x] Live Douyin e2e + library cleanup + preview flicker fix (2026-08-27)
+- [x] Phase 13 polish + Douyin Source (2026-08-27)
+- [x] Phases 0–12, UI refresh, MT/TTS defaults (2026-08-26)
 
 ## BLOCKED
 
-- [ ] Cloud API keys / **paid** APIs as MVP requirement
-- [ ] Clone/run reference repos / Gemini / yt-dlp Douyin core (anti-bot bypass)
+- [ ] Cloud API keys / **paid** APIs as MVP requirement for MT/TTS
+- [ ] Clone/run **reference repo** as a whole / Gemini as required path
+- [ ] Auto Facebook upload (out of scope — user posts manually)

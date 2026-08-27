@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 
 import config
+from core.batch import collect_batch_videos, run_batch
+from core.douyin_source import is_douyin_url
+from core.downloader import resolve_input_sources
 from core.errors import AppError
 from core.pipeline import run_pipeline
 
@@ -17,7 +20,6 @@ __version__ = "0.1.0"
 def _setup_logging(*, verbose: bool = False) -> None:
     config.ensure_directories()
     root = logging.getLogger()
-    # Reset handlers so --verbose can change console level across calls.
     for handler in list(root.handlers):
         root.removeHandler(handler)
         handler.close()
@@ -49,29 +51,59 @@ def build_parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  python app.py input/download.mp4\n"
             "  python app.py input/download.mp4 --dub\n"
-            "  python app.py input/download.mp4 -o output/custom_vi.mp4 -v\n"
+            "  python app.py https://www.douyin.com/video/7123 --dub\n"
+            "  python app.py https://www.douyin.com/user/MS4w... --douyin-limit 4\n"
+            "  python app.py --batch-dir input/\n"
+            "  python app.py a.mp4 b.mp4 --batch\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "video",
-        nargs="?",
+        "videos",
+        nargs="*",
         default=None,
-        help="Path to a local video file (e.g. input/test.mp4)",
+        help="Local path(s), Douyin URL(s), and/or direct HTTP(S) media URL(s)",
     )
     parser.add_argument(
         "--input",
         "-i",
         dest="input_path",
         default=None,
-        help="Path to a local video file (alternative to positional argument)",
+        help="Single local path / Douyin URL / direct media URL",
+    )
+    parser.add_argument(
+        "--douyin-limit",
+        type=int,
+        default=config.DOUYIN_DEFAULT_LIMIT,
+        help=f"Max videos when ingesting a Douyin account URL (default {config.DOUYIN_DEFAULT_LIMIT})",
+    )
+    parser.add_argument(
+        "--douyin-force",
+        action="store_true",
+        help="Re-download Douyin ids even if already in temp/douyin_state.json",
+    )
+    parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="Process multiple positional videos sequentially (isolated jobs)",
+    )
+    parser.add_argument(
+        "--batch-dir",
+        dest="batch_dir",
+        default=None,
+        help="Process all supported videos in a directory (non-recursive)",
+    )
+    parser.add_argument(
+        "--stop-on-error",
+        action="store_true",
+        help="With --batch/--batch-dir, stop at the first failure",
     )
     parser.add_argument(
         "--output",
         "-o",
         dest="output_path",
         default=None,
-        help="Final MP4 path (default: output/{stem}_vi.mp4)",
+        help="Final MP4 path for single-job mode (default: output/{stem}_vi.mp4)",
     )
     parser.add_argument(
         "--job-id",
@@ -128,17 +160,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def resolve_input_path(args: argparse.Namespace) -> Path:
-    raw = args.input_path or args.video
-    if not raw:
-        raise AppError(
-            stage="cli",
-            reason=(
-                "No video path provided. Usage: python app.py input/test.mp4 "
-                "(see --help for options)"
-            ),
-        )
-    return Path(raw)
+def _collect_sources(args: argparse.Namespace) -> list[str]:
+    sources: list[str] = []
+    if args.input_path:
+        sources.append(str(args.input_path))
+    if args.videos:
+        sources.extend(str(v) for v in args.videos)
+    return sources
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -147,14 +175,106 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(verbose=bool(args.verbose))
     logger = logging.getLogger("app")
 
+    do_dub = bool(args.dub)
+    keep_music = bool(do_dub and not args.replace_audio and not args.duck_original)
+    if args.keep_music:
+        keep_music = True
+
     try:
-        video_path = resolve_input_path(args)
-        do_dub = bool(args.dub)
+        batch_mode = bool(args.batch_dir) or bool(args.batch)
+        sources = _collect_sources(args)
+
+        if batch_mode:
+            if args.output_path or args.job_id:
+                raise AppError(
+                    stage="cli",
+                    reason="--output / --job-id are for single-job mode only "
+                    "(batch writes output/{stem}_vi.mp4 per file).",
+                )
+            paths = collect_batch_videos(
+                paths=sources or None,
+                batch_dir=args.batch_dir,
+            )
+            print(f"BATCH: {len(paths)} video(s)", flush=True)
+
+            def batch_progress(label: str) -> None:
+                print(label, flush=True)
+
+            batch = run_batch(
+                paths,
+                dub=do_dub,
+                keep_music=keep_music,
+                replace_audio=bool(args.replace_audio),
+                duck_original=bool(args.duck_original),
+                model=args.model,
+                device=args.device,
+                progress=batch_progress,
+                stop_on_error=bool(args.stop_on_error),
+            )
+            print("BATCH DONE")
+            print(f"  Batch id    : {batch.batch_id}")
+            print(f"  Summary JSON: {batch.summary_path}")
+            print(f"  OK / error  : {batch.ok_count} / {batch.error_count}")
+            for item in batch.items:
+                mark = "OK" if item.status == "done" else "ERR"
+                detail = item.output or item.error or ""
+                print(f"  [{mark}] {item.source} → {detail}")
+            return 0 if batch.error_count == 0 else 1
+
+        if not sources:
+            raise AppError(
+                stage="cli",
+                reason=(
+                    "No video path provided. Usage: python app.py input/test.mp4 "
+                    "or python app.py https://www.douyin.com/video/... (see --help)"
+                ),
+            )
+        if len(sources) > 1:
+            raise AppError(
+                stage="cli",
+                reason="Multiple videos require --batch (or use --batch-dir).",
+            )
+
+        raw = sources[0]
+        if is_douyin_url(raw):
+            print(
+                f"[douyin] Ingesting (limit={args.douyin_limit})…",
+                flush=True,
+            )
+        local_paths = resolve_input_sources(
+            raw,
+            douyin_limit=int(args.douyin_limit),
+            douyin_force=bool(args.douyin_force),
+        )
+        if len(local_paths) > 1:
+            print(f"BATCH from Douyin: {len(local_paths)} video(s)", flush=True)
+
+            def batch_progress(label: str) -> None:
+                print(label, flush=True)
+
+            batch = run_batch(
+                local_paths,
+                dub=do_dub,
+                keep_music=keep_music,
+                replace_audio=bool(args.replace_audio),
+                duck_original=bool(args.duck_original),
+                model=args.model,
+                device=args.device,
+                progress=batch_progress,
+                stop_on_error=bool(args.stop_on_error),
+            )
+            print("BATCH DONE")
+            print(f"  Batch id    : {batch.batch_id}")
+            print(f"  Summary JSON: {batch.summary_path}")
+            print(f"  OK / error  : {batch.ok_count} / {batch.error_count}")
+            for item in batch.items:
+                mark = "OK" if item.status == "done" else "ERR"
+                detail = item.output or item.error or ""
+                print(f"  [{mark}] {item.source} → {detail}")
+            return 0 if batch.error_count == 0 else 1
+
+        video_path = local_paths[0]
         total_steps = 8 if do_dub else 6
-        # Default dub policy: keep music via Demucs.
-        keep_music = bool(do_dub and not args.replace_audio and not args.duck_original)
-        if args.keep_music:
-            keep_music = True
         step = 0
 
         def progress(label: str) -> None:

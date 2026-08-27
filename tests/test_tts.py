@@ -38,8 +38,9 @@ def test_schedule_natural_prefers_full_speech(tmp_path: Path) -> None:
         )
 
     assert len(placed) == 1
-    start, path = placed[0]
+    start, end, path = placed[0]
     assert start == 0.0
+    assert end > start
     assert path == fit.resolve()
 
 
@@ -207,8 +208,12 @@ def test_build_dub_track_mocked(tmp_path: Path) -> None:
             synthesize=fake_synth,
         )
 
-    assert result == out.resolve()
+    assert result.path == out.resolve()
     assert out.is_file()
+    assert len(result.timed_segments) == 2
+    assert result.timed_segments[0].translation == "xin chào"
+    assert result.timed_segments[0].start == 0.5
+    assert abs(result.timed_segments[0].end - 0.9) < 0.05
     assert len(run_calls) == 1
     assemble = run_calls[0]
     assert assemble[0] == "ffmpeg"

@@ -13,6 +13,9 @@ deep-translator>=1.11.0
 # Neural TTS via Microsoft Edge (free; needs network). Default VI male voice.
 edge-tts>=6.1.0
 
+# Douyin ingestion (Phase 13) — strategy default
+yt-dlp>=2024.8.0
+
 # Local TTS via Windows SAPI / other OS backends (Phase 6+)
 pyttsx3>=2.90
 

@@ -2,18 +2,36 @@
 
 Local Windows tool that turns an authorized/local video into a Vietnamese-subtitled (and optionally dubbed) MP4.
 
-**Status:** Phases **0–10** — CLI + local web UI. No paid API for the normal path after models/voices are installed.
+**Status:** Phases **0–14** — CLI + web UI + Douyin Source; Phase 14 UI/output polish; 2 Douyin e2e MP4 verified.
 
 ```powershell
 pip install -r requirements.lock
 # UI deps (if not in lock yet):
 pip install fastapi uvicorn python-multipart
+# Douyin Source:
+pip install yt-dlp
 
 python app.py input\download.mp4
 python app.py input\download.mp4 --dub
-python webui.py
-# open http://127.0.0.1:8765
+python app.py --batch-dir input\
+python app.py https://cdn.example.com/clip.mp4
+python app.py https://www.douyin.com/video/7123 --dub
+python app.py https://www.douyin.com/user/MS4w... --douyin-limit 4
+.\scripts\launch_webui.ps1
+# or Desktop shortcut → http://127.0.0.1:8765/#/pc-setup/daily
 ```
+
+### Douyin cookies (khi yt-dlp báo “Fresh cookies” / “Could not copy Chrome cookie database”)
+
+Edge/Chrome trên Windows thường **không** đọc cookie trực tiếp được. Dùng file:
+
+```powershell
+# Đăng nhập Douyin trên Edge → đóng hết Edge → rồi:
+powershell -File scripts\export_douyin_cookies.ps1
+python webui.py
+```
+
+Hoặc extension Edge **Get cookies.txt LOCALLY** → lưu `temp\douyin_cookies.txt`.
 
 ---
 
@@ -93,7 +111,7 @@ Each run creates `temp\jobs\<job_id>\` with `status.json`, `audio.wav`, `transcr
 python webui.py
 ```
 
-Open **http://127.0.0.1:8765** only (bind refuses non-local hosts). Upload a video, pick model, optional dub, poll status, download result.
+Open **http://127.0.0.1:8765/#/pc-setup/daily** (tab ① kênh tự động) or **#/pc-setup/videos** (dịch + xem). Bind is local-only.
 
 ## 8. Output layout
 
@@ -114,7 +132,11 @@ models/             # optional local models
 | Whisper / PyAV DLL | Prefer Python 3.11–3.12 venv |
 | Dub sounds English | Install Vietnamese TTS voice (`Install-Language vi-VN`) |
 | Re-render file locked | Close player holding `output\*_vi.mp4` |
-| UI not reachable | Must use `127.0.0.1:8765`; check firewall only if you changed bind (don’t) |
+| UI not reachable | Restart via **VI Dub** shortcut; stale server → F5 after shortcut |
+| Douyin “Fresh cookies” | Export cookies → `temp\douyin_cookies.txt` (extension on douyin.com) |
+| Demucs / lameenc blocked | Auto duck fallback; or pick **Duck** mode; fix Windows App Control for true keep-music |
+| Link is `/note/` | Image/text post — use a **/video/** link |
+| “Already in state” | Tick **Tải lại** on UI |
 
 ## 10. Architecture (short)
 
@@ -129,4 +151,5 @@ Orchestration: `core/pipeline.py`. CLI: `app.py`. UI: `webui.py`. See `docs/ARCH
 | 0–9 | Docs → pipeline/CLI/lock | Done |
 | 6–7 | TTS + dub | Done |
 | 10 | FastAPI UI `127.0.0.1` | Done |
-| 11–12 | URL source / batch | Pending |
+| 11–12 | Direct URL + batch | Done (2026-08-27) |
+| 13 | Douyin Source + UI ingest/library | Done — live e2e 2026-08-27 |

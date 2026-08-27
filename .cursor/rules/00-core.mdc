@@ -7,33 +7,38 @@ alwaysApply: true
 
 ## Identity
 
-Windows **Vietnamese video translation & dubbing** tool. Repo docs under `docs/` and these rules are the source of truth — not chat history.
+Windows **Vietnamese video translation & dubbing** tool with **mandatory Douyin ingestion** (channel/account → videos → local files → pipeline). Repo docs under `docs/` and these rules are the source of truth — not chat history.
 
-## Product priorities (user-confirmed 2026-08-26)
+## Product priorities (user-confirmed 2026-08-26; Douyin ingestion elevated 2026-08-27)
 
 1. **Output quality first** — subtitles + dub must sound/read “xịn” (natural, clear, correct).
 2. **Free only** — no paid API keys / paid cloud as the normal path.
 3. **Offline is optional** — free network services (Edge TTS, MyMemory, etc.) are allowed and preferred when they improve quality.
-4. Local file input remains mandatory; no anti-bot/CAPTCHA/DRM bypass.
+4. **Douyin ingestion is mandatory** — not optional; do not downgrade to “manual upload only” as the product replacement.
+5. Local file input remains supported (pipeline still consumes local paths after acquisition).
 
 ## Goals
 
-MVP: local video → Chinese ASR → vi translation → vi TTS → vi subtitles → final MP4 (optional keep-music dub).
+```text
+Douyin Source → discover videos → acquire media → validate
+  → Chinese ASR → VI translation → VI TTS → VI subtitles → final MP4
+```
 
 ## Non-negotiable
 
 - No Docker / Redis / Celery / DB for MVP
-- No auth/CAPTCHA/DRM/anti-bot bypass
-- Local file input must work without a downloader
-- No **paid** API requirement for normal use
+- **Douyin ingestion required** — agents must not mark the feature `BLOCKED` solely because scraping is hard or previously discouraged
+- Local-file path must still work without a downloader (pipeline boundary)
+- No **paid** API requirement for normal use (MT/TTS)
 - Do not over-engineer; smallest working increment
 - Do not claim a feature works unless verified (tests or recorded manual check)
 - Do not invent completed work; update `docs/PROGRESS.md` + `docs/TODO.md` after meaningful changes
+- No credential harvesting; no committing secrets
 
 ## Coding principles
 
 - Inspect existing code before editing; preserve useful files
-- Modular stages; pipeline must not depend on a specific downloader
+- Modular stages; pipeline must not depend on a specific Douyin strategy — only on local paths / typed contracts
 - Prefer clarity over cleverness; avoid giant files
 - Prefer the free backend that yields the best audible/readable result; keep offline backends as fallbacks
 - Security and maintainability over speed of copying external repos

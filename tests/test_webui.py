@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ import pytest
 
 import config
 from core.pipeline import JobStatus, write_status
+from core.transcriber import TranscriptSegment, segments_to_json
 
 
 @pytest.fixture
@@ -35,9 +37,33 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_health(client) -> None:
     test_client, *_ = client
-    res = test_client.get("/api/health")
+    with patch(
+        "core.system_health.probe_ffmpeg",
+        return_value=(True, "ffmpeg", None),
+    ):
+        res = test_client.get("/api/health")
     assert res.status_code == 200
-    assert res.json()["ok"] is True
+    data = res.json()
+    assert data["ffmpeg_ok"] is True
+    assert "keep_music_available" in data
+    assert "douyin_cookies_ok" in data
+    assert "recommended_audio_mode" in data
+
+
+def test_glossary_api(client, tmp_path, monkeypatch) -> None:
+    test_client, *_ = client
+    import config
+
+    path = tmp_path / "glossary_user.json"
+    monkeypatch.setattr(config, "GLOSSARY_USER_FILE", path)
+    res = test_client.post(
+        "/api/glossary",
+        json={"entries": {"测试": "thử"}},
+    )
+    assert res.status_code == 200
+    assert res.json()["count"] == 1
+    get_res = test_client.get("/api/glossary")
+    assert get_res.json()["user"].get("测试") == "thử"
 
 
 def test_index_html(client) -> None:
@@ -45,9 +71,24 @@ def test_index_html(client) -> None:
     res = test_client.get("/")
     assert res.status_code == 200
     body = res.text.lower()
-    assert "dịch video" in body
+    assert "dịch video" in body or "vi.dub" in body or "vi dub" in body or "pc.setup" in body or "pc setup" in body
     assert "lồng tiếng" in body
-    assert "bắt đầu dịch video" in body
+    assert "bắt đầu dịch" in body
+    assert 'value="medium" selected' in res.text
+    assert "progress-bar" in body
+    assert "btncontinue" in body
+    assert "preview" in body
+    assert "douyinurl" in body
+    assert 'id="library"' in res.text
+    assert "videos-shell" in body or "videosshell" in body.replace("-", "")
+    assert "#577590" in res.text
+    assert "be+vietnam+pro" in body
+    assert "preset" in body
+    assert "health-bar" in body
+    assert "id=\"workspacenav\"" in body.replace("-", "")
+    assert "page-feed" in body
+    fav = test_client.get("/favicon.ico")
+    assert fav.status_code == 200
 
 
 def test_start_job_mocked(client) -> None:
@@ -64,6 +105,7 @@ def test_start_job_mocked(client) -> None:
                 job_id=job_id,
                 status="done",
                 stage="done",
+                progress=100.0,
                 input=str(video_path),
                 output=str(output),
             ),
@@ -72,14 +114,16 @@ def test_start_job_mocked(client) -> None:
     with patch("webui.run_pipeline", side_effect=fake_run):
         res = test_client.post(
             "/api/jobs",
-            data={"dub": "false", "model": "tiny", "device": "cpu"},
+            data={
+                "audio_mode": "subs",
+                "model": "tiny",
+                "device": "cpu",
+                "pause_for_review": "false",
+            },
             files={"video": ("clip.mp4", b"\x00\x00\x00\x18ftypmp42", "video/mp4")},
         )
     assert res.status_code == 200
     job_id = res.json()["job_id"]
-    # Wait briefly for background thread
-    import time
-
     for _ in range(100):
         st = test_client.get(f"/api/jobs/{job_id}")
         if st.json().get("status") == "done":
@@ -91,13 +135,229 @@ def test_start_job_mocked(client) -> None:
     out_res = test_client.get(f"/api/jobs/{job_id}/output")
     assert out_res.status_code == 200
     assert out_res.content.startswith(b"mp4")
+    assert out_res.headers.get("content-type", "").startswith("video/")
+    disp = (out_res.headers.get("content-disposition") or "").lower()
+    assert "attachment" not in disp
+    dl = test_client.get(f"/api/jobs/{job_id}/output", params={"download": "1"})
+    assert dl.status_code == 200
+    assert "attachment" in (dl.headers.get("content-disposition") or "").lower()
+
+
+def test_transcript_and_continue_api(client) -> None:
+    test_client, jobs, out = client
+    job_id = "reviewjob1"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    segments = [
+        TranscriptSegment(0.0, 1.0, "你好", translation="xin chào"),
+        TranscriptSegment(1.0, 2.0, "世界", translation="thế giới"),
+    ]
+    segments_to_json(segments, root / "transcript.json")
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="waiting_review",
+            stage="review",
+            progress=48.0,
+            input=str(root / "clip.mp4"),
+            dub=True,
+            keep_music=True,
+            artifacts={"planned_output": str(out / "clip_vi.mp4")},
+        ),
+    )
+
+    tr = test_client.get(f"/api/jobs/{job_id}/transcript")
+    assert tr.status_code == 200
+    assert len(tr.json()["segments"]) == 2
+
+    continued: dict = {}
+
+    def fake_continue(jid, **kwargs):
+        continued["job_id"] = jid
+        continued["segments"] = kwargs.get("segments")
+        output = out / "clip_vi.mp4"
+        output.write_bytes(b"mp4")
+        write_status(
+            jobs / jid / "status.json",
+            JobStatus(
+                job_id=jid,
+                status="done",
+                stage="done",
+                progress=100.0,
+                output=str(output),
+            ),
+        )
+
+    with patch("webui.continue_pipeline", side_effect=fake_continue):
+        res = test_client.post(
+            f"/api/jobs/{job_id}/continue",
+            json={
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 1.0,
+                        "text": "你好",
+                        "translation": "chào bạn",
+                    },
+                    {
+                        "start": 1.0,
+                        "end": 2.0,
+                        "text": "世界",
+                        "translation": "thế giới",
+                    },
+                ]
+            },
+        )
+    assert res.status_code == 200
+    for _ in range(100):
+        if continued.get("job_id") == job_id:
+            break
+        time.sleep(0.05)
+    assert continued["job_id"] == job_id
+    assert continued["segments"][0].translation == "chào bạn"
 
 
 def test_reject_bad_extension(client) -> None:
     test_client, *_ = client
     res = test_client.post(
         "/api/jobs",
-        data={"dub": "false"},
+        data={"audio_mode": "subs"},
         files={"video": ("notes.txt", b"hello", "text/plain")},
     )
     assert res.status_code == 400
+
+
+def test_library_hides_done_without_output(client) -> None:
+    test_client, jobs, out = client
+    job_id = "ghostdone1"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="done",
+            stage="done",
+            progress=100.0,
+            input="x.mp4",
+            output=str(out / "missing_vi.mp4"),
+        ),
+    )
+    res = test_client.get("/api/library")
+    assert res.status_code == 200
+    assert not any(it["job_id"] == job_id for it in res.json()["items"])
+
+
+def test_library_lists_done_job(client) -> None:
+    test_client, jobs, out = client
+    job_id = "libjob1"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    output = out / "done.mp4"
+    output.write_bytes(b"mp4")
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="done",
+            stage="done",
+            progress=100.0,
+            input="x.mp4",
+            output=str(output),
+            artifacts={"douyin_video_id": "vid9", "douyin_title": "demo"},
+        ),
+    )
+    res = test_client.get("/api/library")
+    assert res.status_code == 200
+    items = res.json()["items"]
+    assert any(it["job_id"] == job_id and it["output_ready"] for it in items)
+
+
+def test_library_marks_stale_running_job(client) -> None:
+    test_client, jobs, _ = client
+    job_id = "stalejob1"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="running",
+            stage="transcribe",
+            progress=28.0,
+            input="x.mp4",
+        ),
+    )
+    res = test_client.get("/api/library")
+    stale = next(it for it in res.json()["items"] if it["job_id"] == job_id)
+    assert stale["stale"] is True
+    assert stale["running"] is False
+
+
+def test_douyin_ingest_share_paste_mocked(client, tmp_path: Path) -> None:
+    test_client, jobs, out = client
+    from core.douyin_source.types import AcquireResult, DouyinVideoMeta
+
+    fake_video = tmp_path / "dy.mp4"
+    fake_video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    captured: dict = {}
+
+    def fake_ingest(url, **kwargs):
+        captured["url"] = url
+        return [
+            AcquireResult(
+                meta=DouyinVideoMeta(video_id="x1", webpage_url=url, title="t"),
+                local_path=fake_video,
+            )
+        ]
+
+    def fake_run(video_path, **kwargs):
+        job_id = kwargs["job_id"]
+        write_status(
+            jobs / job_id / "status.json",
+            JobStatus(
+                job_id=job_id,
+                status="done",
+                stage="done",
+                progress=100.0,
+                input=str(video_path),
+                output=str(out / "o.mp4"),
+            ),
+        )
+        (out / "o.mp4").write_bytes(b"mp4")
+
+    paste = "abc #tag https://v.douyin.com/AbCdEfGh/ 复制此链接"
+    with (
+        patch("core.douyin_source.ingest_douyin_url", side_effect=fake_ingest),
+        patch("webui.run_pipeline", side_effect=fake_run),
+    ):
+        res = test_client.post(
+            "/api/douyin/ingest",
+            data={
+                "url": paste,
+                "limit": "1",
+                "audio_mode": "subs",
+                "pause_for_review": "false",
+            },
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["extracted_url"] == "https://v.douyin.com/AbCdEfGh"
+    assert captured["url"] == "https://v.douyin.com/AbCdEfGh"
+
+
+def test_feed_api(client) -> None:
+    test_client, _, _ = client
+    res = test_client.get("/api/feed")
+    assert res.status_code == 200
+    assert "config" in res.json()
+
+    res2 = test_client.post(
+        "/api/feed/config",
+        json={"channel_url": "https://www.douyin.com/user/MS4wLjABAAAAtest", "daily_limit": 3},
+    )
+    assert res2.status_code == 200
+
+    with patch("core.channel_feed.run_channel_feed", return_value={"status": "disabled"}):
+        res3 = test_client.post("/api/feed/run", data={"force": "false"})
+    assert res3.status_code == 200

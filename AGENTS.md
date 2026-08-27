@@ -6,32 +6,37 @@
 
 ## PROJECT PURPOSE
 
-Build a Windows tool that takes a user-owned / authorized **local** video and produces a **high-quality** Vietnamese-subtitled and dubbed MP4.
+Build a Windows tool that **ingests Douyin** (channel/account/video URLs), then produces a **high-quality** Vietnamese-subtitled and dubbed MP4.
 
 MVP path:
 
 ```text
-local video → Chinese ASR → Vietnamese translation → Vietnamese TTS → Vietnamese subtitles → final MP4
+Douyin Source → local video
+  → Chinese ASR → Vietnamese translation → Vietnamese TTS → Vietnamese subtitles → final MP4
 ```
+
+Local files and direct CDN URLs remain supported inputs; they do **not** replace Douyin ingestion.
 
 ### Product priorities (source of truth)
 
 1. **Output must be “xịn”** — natural VI speech, accurate subs, keep BGM when dubbing.
-2. **Free only** — no paid API keys as the normal path.
+2. **Free only** — no paid API keys as the normal path (MT/TTS).
 3. **Offline not required** — free network backends (Edge TTS NamMinh, MyMemory, …) are default when better.
-4. Still: local file input; no Docker/DB; no CAPTCHA/DRM/anti-bot bypass.
+4. **Douyin ingestion is mandatory** — do not downgrade to manual-upload-only; do not mark it `BLOCKED` only because it is hard.
+5. Still: no Docker/DB; no credential harvesting; no commercial CAPTCHA-solving SaaS.
 
-Primary stack (current defaults): Python 3.11+, FFmpeg, faster-whisper, **MyMemory** MT, **edge-tts** `vi-VN-NamMinhNeural`, Demucs keep-music, modular pipeline.
+Primary stack (current defaults): Python 3.11+, FFmpeg, faster-whisper, **auto MT** (Google→MyMemory), **edge-tts** `vi-VN-NamMinhNeural`, Demucs keep-music, modular pipeline. Web UI pauses for **translation review** before TTS/render.
 
 ## CURRENT STATUS
 
 | Item | Reality |
 |------|---------|
-| Phase | **0–10 done** (CLI + local web UI). |
-| Working e2e | CLI subtitle/dub; UI: `python webui.py` → http://127.0.0.1:8765 |
-| Existing code | `core/pipeline.py`, `webui.py`; Whisper medium; MyMemory MT; Edge NamMinh TTS; Demucs keep-music; ASS burn-in |
-| Quality defaults | `--dub` = Demucs + Edge `vi-VN-NamMinhNeural`; `TRANSLATE_BACKEND=mymemory`; `WHISPER_MODEL=medium` |
-| Not implemented | URL source (Phase 11), batch (Phase 12) |
+| Phase | **0–15** (channel feed + Gemini polish in progress) |
+| Working e2e | **#/pc-setup/daily** feed + **#/pc-setup/videos** dịch/xem → MT → Gemini → MP4 |
+| Web UI | **PC.Setup** — tab ① Tự động kênh · ② Dịch & xem (list + player) |
+| Quality defaults | Preset Chuẩn/Xịn; 9:16 ASS; MT context; keep-music → Demucs or **duck fallback**; Edge NamMinh `-5%` on Xịn |
+| Known ops | Cookies: `temp/douyin_cookies.txt` (extension export); `/note/` URLs rejected; dedupe → tick Tải lại |
+| Not implemented | Auto Facebook upload; paid APIs |
 | Docs truth | `docs/` + `.cursor/rules/`. |
 
 Do **not** invent completed features. Do **not** mark phases done without verification.
@@ -67,8 +72,10 @@ Then inspect existing code under `app.py`, `config.py`, `core/`, `tests/` before
 - Never invent completed work or fake success messages.
 - Never blindly copy external repositories; implement independently unless a dependency is explicitly reviewed and adopted.
 - Optimize for **free + high output quality**; offline backends are fallbacks, not the goal.
-- Do not bypass auth, CAPTCHA, DRM, or anti-bot controls.
-- Do not run as Administrator; do not harvest credentials; keep secrets in env vars only when needed.
+- **Douyin ingestion is mandatory** — implement behind modular strategies; do not replace with manual upload.
+- Do not harvest credentials; no commercial CAPTCHA-solving SaaS; keep secrets in env vars only when needed.
+- Do not run as Administrator by default.
+- Do not mark Douyin Source `BLOCKED` solely because scraping is difficult or incomplete.
 
 ## QUICK MAP
 
@@ -76,6 +83,9 @@ Then inspect existing code under `app.py`, `config.py`, `core/`, `tests/` before
 |------|------|
 | `app.py` | CLI entry |
 | `webui.py` | Local FastAPI UI (127.0.0.1) |
+| `webui_static/index.html` | UI markup/CSS/JS |
+| `scripts/launch_webui.ps1` | Desktop launcher |
+| `assets/app.ico` | App icon |
 | `config.py` | Env-overridable settings |
 | `core/` | Pipeline modules |
 | `tests/` | Unit tests |
