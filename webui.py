@@ -3,7 +3,10 @@
 import logging
 import re
 import threading
+import time
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import config
 from core.errors import AppError, DouyinSourceError, PipelineError
@@ -33,6 +36,75 @@ def _load_index_html() -> str:
 HOST = "127.0.0.1"
 PORT = 8765
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MiB soft limit
+
+
+def _parse_updated_at(raw: str) -> float:
+    text = (raw or "").strip()
+    if not text:
+        return time.time()
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return time.time()
+
+
+def _job_stale_threshold(stage: str | None) -> int:
+    key = (stage or "").strip().lower()
+    mapping = {
+        "transcribe": config.JOB_STALE_SECS_TRANSCRIBE,
+        "separate": config.JOB_STALE_SECS_SEPARATE,
+        "tts": config.JOB_STALE_SECS_TTS,
+        "render": config.JOB_STALE_SECS_RENDER,
+    }
+    return mapping.get(key, config.JOB_STALE_SECS_DEFAULT)
+
+
+def _is_playable(path: Path) -> bool:
+    """True when FFmpeg can read a duration, i.e. the file was fully written."""
+    from core.errors import FFmpegError
+    from core.ffmpeg_utils import get_media_duration
+
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    try:
+        return get_media_duration(path) > 0
+    except FFmpegError:
+        return False
+
+
+def _job_live_fields(status: JobStatus, running: bool) -> dict[str, Any]:
+    secs = max(0, int(time.time() - _parse_updated_at(status.updated_at)))
+    threshold = _job_stale_threshold(status.stage)
+    active = running or status.status == "running"
+    stale = (
+        active
+        and status.status not in {"done", "error", "waiting_review"}
+        and secs > threshold
+    )
+    if status.status == "error":
+        live_state = "error"
+    elif status.status == "waiting_review":
+        live_state = "review"
+    elif status.status == "done":
+        live_state = "done"
+    elif stale:
+        live_state = "stale"
+    elif active:
+        live_state = "running"
+    else:
+        live_state = "idle"
+    out: dict[str, Any] = {
+        "seconds_since_update": secs,
+        "stale": stale,
+        "stale_threshold_s": threshold,
+        "live_state": live_state,
+    }
+    gemini_warn = (status.artifacts or {}).get("gemini_warning")
+    if gemini_warn:
+        out["gemini_warning"] = gemini_warn
+    return out
 
 
 def _safe_filename(name):
@@ -65,8 +137,26 @@ def _job_mix_artifacts(
     """Build optional per-job mix/TTS overrides stored in status.artifacts."""
     arts: dict[str, str] = {}
     preset = (quality_preset or "").strip().lower()
-    if preset in {"quality", "xịn", "xin"}:
+    if preset in {"fast", "nhanh"}:
+        arts["whisper_beam"] = str(config.WHISPER_BEAM_SIZE_FAST)
+        arts["whisper_vad"] = "0"
+        arts["skip_gemini_polish"] = "true"
+        arts["cover_old_subs"] = "0"
+        arts["quality_preset"] = "fast"
+    elif preset in {"quality", "xịn", "xin"}:
+        arts["whisper_beam"] = str(config.WHISPER_BEAM_SIZE_QUALITY)
         arts["tts_edge_rate"] = config.TTS_EDGE_RATE_QUALITY
+        arts["quality_preset"] = "quality"
+    elif preset in {"standard", "chuẩn", "chuan"}:
+        arts["whisper_beam"] = str(config.WHISPER_BEAM_SIZE)
+        arts["cover_old_subs"] = "0"
+        arts["quality_preset"] = "standard"
+    elif preset in {"subs", "sub"}:
+        arts["whisper_beam"] = str(config.WHISPER_BEAM_SIZE)
+        arts["cover_old_subs"] = "0"
+        arts["quality_preset"] = "subs"
+    elif preset:
+        arts["quality_preset"] = preset
     bed = _optional_float(music_bed_volume)
     if bed is not None:
         arts["music_bed_volume"] = str(max(0.0, min(1.5, bed)))
@@ -85,11 +175,13 @@ def _parse_audio_mode(audio_mode: str, dub: str, replace_audio: str, duck_origin
         return False, False, False, False
     if mode in {"replace", "replace_audio"}:
         return True, True, False, False
-    if mode in {"duck", "duck_original"}:
-        return True, False, True, False
-    if mode in {"keep_music", "dub", "music", ""}:
+    # Default dubbing rides over the original audio; Demucs separation is opt-in
+    # because its music bed sounded buzzy and cost ~20 min per clip.
+    if mode in {"duck", "duck_original", "dub", ""}:
         if mode == "" and dub and not _truthy(dub):
             return False, False, False, False
+        return True, False, True, False
+    if mode in {"keep_music", "music"}:
         return True, False, False, True
     dub_flag = _truthy(dub)
     replace_flag = _truthy(replace_audio)
@@ -342,13 +434,12 @@ def create_app():
             raise HTTPException(status_code=500, detail=f"Cannot write glossary: {exc}") from exc
         return {"ok": True, "count": len(cleaned), "path": str(path)}
 
-    @app.get("/api/library")
-    def list_library():
+    def _library_items() -> list[dict]:
         """Recent jobs with previewable output (done) or in-progress status."""
         config.ensure_directories()
         items: list[dict] = []
         if not config.JOBS_DIR.is_dir():
-            return {"items": items}
+            return items
         dirs = sorted(
             (p for p in config.JOBS_DIR.iterdir() if p.is_dir()),
             key=lambda p: p.stat().st_mtime,
@@ -369,15 +460,20 @@ def create_app():
             )
             with lock:
                 is_running = status.job_id in running
-            stale = (
+            live = _job_live_fields(status, is_running)
+            stale_dead = (
                 status.status in {"running", "pending"}
                 and not is_running
                 and status.status != "waiting_review"
             )
             if not _library_include(
-                status, out_ready=out_ready, is_running=is_running, stale=stale
+                status,
+                out_ready=out_ready,
+                is_running=is_running,
+                stale=stale_dead,
             ):
                 continue
+            arts = status.artifacts or {}
             items.append(
                 {
                     "job_id": status.job_id,
@@ -385,16 +481,38 @@ def create_app():
                     "stage": status.stage,
                     "progress": status.progress,
                     "input": status.input,
+                    "output": status.output if out_ready else None,
                     "output_ready": out_ready,
                     "review_ready": status.status == "waiting_review",
                     "running": is_running,
-                    "stale": stale,
+                    "stale": stale_dead or live["stale"],
+                    "live_state": live["live_state"],
+                    "seconds_since_update": live["seconds_since_update"],
                     "status_url": f"/api/jobs/{status.job_id}",
                     "output_url": f"/api/jobs/{status.job_id}/output" if out_ready else None,
-                    "douyin_id": (status.artifacts or {}).get("douyin_video_id"),
-                    "title": (status.artifacts or {}).get("douyin_title"),
+                    "douyin_id": arts.get("douyin_video_id"),
+                    "title": arts.get("douyin_title"),
+                    "channel_id": arts.get("feed_channel_id"),
+                    "channel_name": arts.get("feed_channel_name"),
+                    "created_at": status.created_at,
                 }
             )
+        return items
+
+    @app.get("/api/library")
+    def list_library(channel_id: str = ""):
+        """
+        Jobs for one channel, or the ones belonging to no channel.
+
+        ``channel_id=none`` is what the single-link page asks for: videos made
+        from a pasted link should not show up mixed with a channel's output.
+        """
+        items = _library_items()
+        wanted = (channel_id or "").strip()
+        if wanted == "none":
+            items = [x for x in items if not x.get("channel_id")]
+        elif wanted:
+            items = [x for x in items if x.get("channel_id") == wanted]
         return {"items": items}
 
     @app.post("/api/douyin/ingest")
@@ -402,7 +520,7 @@ def create_app():
         url: str = Form(...),
         limit: str = Form(""),
         force: str = Form("false"),
-        audio_mode: str = Form("keep_music"),
+        audio_mode: str = Form("duck"),
         dub: str = Form(""),
         replace_audio: str = Form("false"),
         duck_original: str = Form("false"),
@@ -497,7 +615,7 @@ def create_app():
     @app.post("/api/jobs")
     async def start_job(
         video: UploadFile = File(...),
-        audio_mode: str = Form("keep_music"),
+        audio_mode: str = Form("duck"),
         dub: str = Form(""),
         replace_audio: str = Form("false"),
         duck_original: str = Form("false"),
@@ -621,7 +739,9 @@ def create_app():
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         payload = status.to_dict()
         with lock:
-            payload["running"] = job_id in running
+            is_running = job_id in running
+            payload["running"] = is_running
+        payload.update(_job_live_fields(status, is_running))
         payload["output_ready"] = bool(
             status.output and Path(status.output).is_file() and status.status == "done"
         )
@@ -765,41 +885,219 @@ def create_app():
 
         return {"configured": gemini_configured()}
 
+    from core.channel_feed import feed_status_dict
+
     @app.get("/api/feed")
     def get_feed():
-        from core.channel_feed import feed_status_dict
-
         return feed_status_dict()
 
     @app.post("/api/feed/config")
     async def save_feed_config(body: dict = Body(...)):
-        from core.channel_feed import FeedConfig, save_feed_config
+        """
+        Legacy endpoint kept for old browser tabs and scripts.
 
-        cfg = FeedConfig.from_dict(body if isinstance(body, dict) else {})
-        path = save_feed_config(cfg)
-        return {"ok": True, "path": str(path)}
+        It must not change the channel list at all: a stale tab posting its own
+        textarea first wiped the user's real channels, then re-added a dead test
+        channel. Adding is ``POST /api/channels``, removing is
+        ``DELETE /api/channels/{id}``; here we only update known channels.
+        """
+        from core.channel_feed import FeedConfig, load_feed_config, save_feed_config
 
-    @app.post("/api/feed/refresh-catalog")
-    def refresh_feed_catalog():
-        from core.channel_feed import FeedConfig, load_feed_config, refresh_catalog
-
+        data = body if isinstance(body, dict) else {}
+        incoming = FeedConfig.from_dict(data)
         cfg = load_feed_config()
-        if not cfg.channel_url.strip():
-            raise HTTPException(status_code=400, detail="Chưa cấu hình link kênh.")
+
+        for channel in incoming.channels:
+            if cfg.channel_by_url(channel.url) is None:
+                continue
+            cfg.channels = [
+                channel if c.url == channel.url else c for c in cfg.channels
+            ]
+
+        if data.get("catalog_limit") is not None:
+            cfg.catalog_limit = incoming.catalog_limit
+        if data.get("enabled") is not None:
+            cfg.enabled = incoming.enabled
+
+        path = save_feed_config(cfg)
+        return {"ok": True, "path": str(path), "channels": len(cfg.channels)}
+
+    def _channel_summary(entry: dict) -> dict:
+        """Channel card payload: settings + queue counts + exported videos."""
+        exported = [
+            item
+            for item in _library_items()
+            if item.get("channel_id") == entry["id"]
+        ]
+        return {
+            "id": entry["id"],
+            "url": entry["url"],
+            "label": entry["label"],
+            "name": entry.get("name", ""),
+            "enabled": entry.get("enabled", True),
+            "daily_limit": entry.get("daily_limit"),
+            "audio_mode": entry.get("audio_mode"),
+            "quality_preset": entry.get("quality_preset"),
+            "gemini_polish": entry.get("gemini_polish"),
+            "pause_for_review": entry.get("pause_for_review"),
+            "catalog_count": entry["catalog_count"],
+            "remaining": entry["remaining"],
+            "last_error": entry["last_error"],
+            "exported_count": sum(1 for x in exported if x.get("output")),
+            "running_count": sum(1 for x in exported if x.get("live_state") == "running"),
+        }
+
+    @app.get("/api/channels")
+    def list_channels():
+        status = feed_status_dict()
+        return {
+            "channels": [_channel_summary(c) for c in status["channels"]],
+            "max_channels": int(config.FEED_MAX_CHANNELS),
+            "scheduler_enabled": status["config"].get("enabled", True),
+            "gemini_configured": status["gemini_configured"],
+            "busy": status["busy"],
+        }
+
+    @app.get("/api/channels/{channel_id}")
+    def get_channel(channel_id: str):
+        status = feed_status_dict()
+        for entry in status["channels"]:
+            if entry["id"] == channel_id:
+                summary = _channel_summary(entry)
+                summary["catalog"] = entry["catalog"]
+                summary["videos"] = [
+                    item
+                    for item in _library_items()
+                    if item.get("channel_id") == channel_id
+                ]
+                return summary
+        raise HTTPException(status_code=404, detail="Không tìm thấy kênh.")
+
+    @app.post("/api/channels")
+    async def create_channel(body: dict = Body(...)):
+        from core.channel_feed import add_channel
+
+        data = body if isinstance(body, dict) else {}
         try:
-            state = refresh_catalog(cfg)
+            channel = add_channel(
+                str(data.get("url") or ""),
+                **{k: v for k, v in data.items() if k != "url"},
+            )
         except DouyinSourceError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"catalog_count": len(state.catalog), "cursor": state.cursor}
+        return {"ok": True, "id": channel.channel_id, "label": channel.label}
+
+    @app.post("/api/channels/{channel_id}")
+    async def edit_channel(channel_id: str, body: dict = Body(...)):
+        from core.channel_feed import update_channel
+
+        data = body if isinstance(body, dict) else {}
+        try:
+            channel = update_channel(channel_id, **data)
+        except DouyinSourceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"ok": True, "id": channel.channel_id, "label": channel.label}
+
+    @app.delete("/api/channels/{channel_id}")
+    def delete_channel(channel_id: str):
+        from core.channel_feed import remove_channel
+
+        if not remove_channel(channel_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy kênh.")
+        return {"ok": True}
+
+    @app.post("/api/feed/refresh-catalog")
+    def refresh_feed_catalog(channel_url: str = Form(""), channel_id: str = Form("")):
+        from core.channel_feed import (
+            load_feed_config,
+            refresh_all_catalogs,
+            refresh_catalog,
+        )
+
+        cfg = load_feed_config()
+        if not cfg.channels:
+            raise HTTPException(status_code=400, detail="Chưa cấu hình link kênh.")
+        wanted = (channel_url or "").strip()
+        if not wanted and channel_id.strip():
+            found = cfg.channel_by_id(channel_id.strip())
+            if found is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy kênh.")
+            wanted = found.url
+        try:
+            if wanted:
+                refresh_catalog(cfg, wanted)
+            else:
+                refresh_all_catalogs(cfg)
+        except DouyinSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        status = feed_status_dict()
+        return {
+            "catalog_count": status["state"]["catalog_count"],
+            "channels": [
+                {
+                    "url": c["url"],
+                    "catalog_count": c["catalog_count"],
+                    "remaining": c["remaining"],
+                    "last_error": c["last_error"],
+                }
+                for c in status["channels"]
+            ],
+        }
 
     @app.post("/api/feed/run")
-    def run_feed(force: str = Form("false")):
+    def run_feed(force: str = Form("false"), channel_id: str = Form("")):
         from core.channel_feed import run_channel_feed
 
-        result = run_channel_feed(force=_truthy(force))
+        result = run_channel_feed(
+            force=_truthy(force), only_channel_id=(channel_id or "").strip()
+        )
         if result.get("status") == "busy":
             raise HTTPException(status_code=409, detail=result.get("message"))
         return result
+
+    @app.on_event("startup")
+    def _recover_orphan_jobs():
+        """
+        Settle jobs left mid-flight when the server was stopped.
+
+        Their worker thread died with the old process, so nothing will ever
+        update status.json again and the UI shows "treo" forever. FFmpeg often
+        finished anyway, so a playable output file means the job is done.
+        """
+        config.ensure_directories()
+        if not config.JOBS_DIR.is_dir():
+            return
+
+        for job_dir in config.JOBS_DIR.iterdir():
+            status_path = job_dir / "status.json"
+            if not job_dir.is_dir() or not status_path.is_file():
+                continue
+            try:
+                status = read_status(status_path)
+            except PipelineError:
+                continue
+            if status.status not in {"running", "pending"}:
+                continue
+
+            planned = status.output or status.artifacts.get("planned_output")
+            output = Path(planned) if planned else None
+            if output and _is_playable(output):
+                status.output = str(output)
+                status.artifacts["output"] = str(output)
+                status.status = "done"
+                status.stage = "done"
+                status.progress = 100.0
+                status.error = None
+                logger.info("Recovered finished job %s after restart", status.job_id)
+            else:
+                status.status = "error"
+                status.error = (
+                    "Web UI khởi động lại giữa chừng nên job này dừng. "
+                    "Chạy lại video để có bản hoàn chỉnh."
+                )
+                logger.info("Marked interrupted job %s as error", status.job_id)
+            write_status(status_path, status)
 
     @app.on_event("startup")
     def _feed_scheduler_startup():

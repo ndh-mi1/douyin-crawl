@@ -412,19 +412,6 @@ def translate_segments(
             cache[cache_key] = polish_translation(restored, zh_raw, glossary)
         return cache[cache_key]
 
-    def with_prev_context(index: int, text: str) -> str:
-        """One-line prior cue for online MT (per-cue mode only)."""
-        if limit > 0 or index <= 0:
-            return text
-        if not isinstance(engine, (OnlineTranslator, CascadeTranslator)):
-            return text
-        prev_vi = translations[index - 1]
-        prev_zh = normalize_transcript_text(segments[index - 1].text)
-        if not prev_vi or not prev_zh:
-            return text
-        ctx = f"上文：{prev_zh[:40]}（{prev_vi[:56]}）"
-        return f"{ctx}\n{text}"
-
     for batch in _chunk_indices(segments, limit):
         prepared = [
             (i, *prepare(segments[i].text), segments[i].text) for i in batch
@@ -442,8 +429,7 @@ def translate_segments(
 
         if len(pairs) == 1:
             only_i, only_text, only_ph, only_zh = pairs[0]
-            ctx_text = with_prev_context(only_i, only_text)
-            translations[only_i] = cached_translate(ctx_text, only_ph, only_zh)
+            translations[only_i] = cached_translate(only_text, only_ph, only_zh)
             continue
 
         indices = [i for i, _, _, _ in pairs]
@@ -462,8 +448,7 @@ def translate_segments(
                 len(pairs),
             )
             for i, piece, ph, zh in pairs:
-                ctx_piece = with_prev_context(i, piece)
-                translations[i] = cached_translate(ctx_piece, ph, zh)
+                translations[i] = cached_translate(piece, ph, zh)
         else:
             for (i, _piece, _ph, zh), part in zip(pairs, split, strict=True):
                 translations[i] = polish_translation(part, zh, glossary)

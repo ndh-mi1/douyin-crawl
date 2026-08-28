@@ -282,44 +282,82 @@ def _synthesize_edge_batch(
         edge_pitch,
     )
 
+    fallback_voice = (
+        getattr(config, "TTS_EDGE_VOICE_FALLBACK", "") or ""
+    ).strip() or "vi-VN-HoaiMyNeural"
+
+    # Edge sometimes answers "No audio was received" for one specific sentence.
+    # Retrying the same request rarely helps; dropping the rate/pitch prosody or
+    # switching voice usually does, so a silent clip is the last resort.
+    attempts: list[tuple[str, str, str]] = [
+        (voice_id, edge_rate, edge_pitch),
+        (voice_id, edge_rate, edge_pitch),
+        (voice_id, "+0%", "+0Hz"),
+    ]
+    if fallback_voice.lower() != voice_id.lower():
+        attempts.append((fallback_voice, "+0%", "+0Hz"))
+
+    attempt_timeout = max(
+        5.0, float(getattr(config, "TTS_EDGE_ATTEMPT_TIMEOUT_S", 25.0))
+    )
+
     async def _run_one(text: str, destination: Path) -> None:
         if destination.exists():
             destination.unlink()
         destination.parent.mkdir(parents=True, exist_ok=True)
         mp3_path = destination.with_suffix(".mp3")
-        if mp3_path.exists():
-            mp3_path.unlink()
         preview = (text[:60] + "…") if len(text) > 60 else text
-        try:
-            communicate = edge_tts.Communicate(
-                text,
-                voice_id,
-                rate=edge_rate,
-                pitch=edge_pitch,
-            )
-            await communicate.save(str(mp3_path.resolve()))
-        except Exception as exc:  # noqa: BLE001
-            # One retry after a short pause (transient Edge / empty-audio glitches).
-            logger.warning("Edge TTS fail (will retry) for %r: %s", preview, exc)
-            await asyncio.sleep(0.8)
+
+        saved = False
+        for index, (try_voice, try_rate, try_pitch) in enumerate(attempts):
+            if mp3_path.exists():
+                mp3_path.unlink()
             try:
-                if mp3_path.exists():
-                    mp3_path.unlink()
                 communicate = edge_tts.Communicate(
                     text,
-                    voice_id,
-                    rate=edge_rate,
-                    pitch=edge_pitch,
+                    try_voice,
+                    rate=try_rate,
+                    pitch=try_pitch,
                 )
-                await communicate.save(str(mp3_path.resolve()))
-            except Exception as retry_exc:  # noqa: BLE001
-                logger.error(
-                    "Edge TTS skip after retry for %r: %s", preview, retry_exc
+                await asyncio.wait_for(
+                    communicate.save(str(mp3_path.resolve())),
+                    timeout=attempt_timeout,
                 )
-                _write_silent_wav(destination, duration=0.35, sample_rate=24000)
-                return
-        if not mp3_path.is_file() or mp3_path.stat().st_size <= 0:
-            logger.error("Edge TTS empty MP3 for %r; writing silence", preview)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Edge TTS attempt %s/%s failed (voice=%s rate=%s) for %r: %s",
+                    index + 1,
+                    len(attempts),
+                    try_voice,
+                    try_rate,
+                    preview,
+                    exc or type(exc).__name__,
+                )
+                await asyncio.sleep(0.8 * (index + 1))
+                continue
+            if mp3_path.is_file() and mp3_path.stat().st_size > 0:
+                if index:
+                    logger.info(
+                        "Edge TTS recovered on attempt %s (voice=%s rate=%s) for %r",
+                        index + 1,
+                        try_voice,
+                        try_rate,
+                        preview,
+                    )
+                saved = True
+                break
+            logger.warning(
+                "Edge TTS attempt %s produced empty MP3 for %r", index + 1, preview
+            )
+
+        if not saved:
+            logger.error(
+                "Edge TTS gave up after %s attempts for %r; writing silence",
+                len(attempts),
+                preview,
+            )
+            if mp3_path.exists():
+                mp3_path.unlink()
             _write_silent_wav(destination, duration=0.35, sample_rate=24000)
             return
         try:
@@ -768,6 +806,7 @@ def _schedule_natural_clips(
     pad = 0.04
     n = len(items)
     backlog_cap = float(getattr(config, "TTS_MAX_TEMPO_BACKLOG", 1.35))
+    max_pull_early = max(0.0, float(getattr(config, "TTS_MAX_PULL_EARLY_S", 0.6)))
 
     for index, (seg, raw_path, fit_path) in enumerate(items):
         if fit_path.exists():
@@ -780,10 +819,14 @@ def _schedule_natural_clips(
         )
         hard_end = max(next_start - pad, preferred_start + 0.05)
         earliest = cursor_end
+        # Pulling a line earlier is only allowed by a hair. Without this floor a
+        # long silence lets a line start dozens of seconds before it is spoken.
+        floor_start = max(earliest, preferred_start - max_pull_early)
         # How far the spoken timeline has drifted past the original ZH cue.
         backlog = max(0.0, earliest - preferred_start)
-        # Raise tempo slightly when backlog grows (still capped ~1.35).
-        boost = min(0.15, backlog * 0.08) if backlog > 0.35 else 0.0
+        # Raise tempo as backlog grows so a run of back-to-back cues can catch
+        # up. A gentler ramp let the dub drift ~5 s behind on long dialogue.
+        boost = min(0.3, backlog * 0.2) if backlog > 0.2 else 0.0
         eff_max = min(backlog_cap, max(float(max_tempo), float(max_tempo) + boost))
 
         if dur <= 0:
@@ -803,14 +846,14 @@ def _schedule_natural_clips(
             audio_end = start + get_media_duration(fitted)
         else:
             # Pull earlier into the gap after the previous utterance.
-            pull_window = hard_end - earliest
-            if pull_window >= dur * 0.98 and earliest < preferred_start:
-                start = earliest
+            pull_window = hard_end - floor_start
+            if pull_window >= dur * 0.98 and floor_start < preferred_start:
+                start = floor_start
                 fitted = _apply_atempo(raw_path, fit_path, 1.0)
                 audio_end = start + get_media_duration(fitted)
             else:
                 # Mild speed-up only; never exceed eff_max (prefer overflow).
-                start = earliest if pull_window >= window else start
+                start = floor_start if pull_window >= window else start
                 usable = max(hard_end - start, 0.05)
                 needed = dur / usable
                 speed = min(max(needed, 1.0), max(1.0, eff_max))
@@ -826,10 +869,14 @@ def _schedule_natural_clips(
                         backlog,
                     )
 
-        # Subtitle end matches spoken audio (clamped to media length).
-        end = min(audio_end, float(total_duration))
+        # Subtitle end matches spoken audio (clamped to media length). A backlog
+        # can push the last cue past the end of the clip; clamping only the end
+        # then yields end < start and the ASS writer rejects the whole file.
+        limit = float(total_duration)
+        start = min(start, max(0.0, limit - 0.05))
+        end = min(audio_end, limit)
         if end <= start:
-            end = min(start + 0.05, float(total_duration))
+            end = start + 0.05
         placed.append((start, end, fitted))
         cursor_end = audio_end + pad
         logger.info(

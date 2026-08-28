@@ -203,13 +203,18 @@ def resolve_douyin_url(url: str) -> ResolvedTarget:
     user_match = _USER_PATH_RE.search(path)
     if user_match:
         uid = user_match.group("id")
+        # Profile links copied from the app carry ?from_tab_name=…&vid=… which
+        # opens a video overlay instead of the plain grid; drop the query.
+        canonical = urlunparse(
+            parsed._replace(path=f"/user/{uid}", query="", fragment="")
+        )
         account = DouyinAccount(
-            raw_url=raw,
+            raw_url=canonical,
             sec_uid=uid if uid.startswith("MS4w") or len(uid) > 20 else None,
             unique_id=uid if not (uid.startswith("MS4w") or len(uid) > 20) else None,
             user_id=uid if uid.isdigit() else None,
         )
-        return ResolvedTarget(kind="account", raw_url=raw, account=account)
+        return ResolvedTarget(kind="account", raw_url=canonical, account=account)
 
     at_match = re.search(r"/@(?P<name>[A-Za-z0-9._\-]+)", path)
     if at_match:

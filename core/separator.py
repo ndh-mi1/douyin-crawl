@@ -6,7 +6,9 @@ import logging
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 import config
 from core.errors import SeparationError, VideoInputError
@@ -14,9 +16,47 @@ from core.ffmpeg_utils import require_ffmpeg
 
 logger = logging.getLogger(__name__)
 
+HEARTBEAT_INTERVAL_S = 20.0
+_POLL_INTERVAL_S = 1.0
+_DEMUCS_TIMEOUT_S = 7200
+
 
 def _safe_cmd_for_log(cmd: list[str]) -> str:
     return " ".join(cmd)
+
+
+def _run_demucs(
+    cmd: list[str],
+    *,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """
+    Run Demucs, beating while it works.
+
+    Demucs prints nothing usable for progress and takes many minutes on CPU, so
+    without a heartbeat the job looks hung to the UI.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        shell=False,
+    )
+    deadline = time.monotonic() + _DEMUCS_TIMEOUT_S
+    next_beat = 0.0
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now > deadline:
+            proc.kill()
+            proc.communicate()
+            raise subprocess.TimeoutExpired(cmd, _DEMUCS_TIMEOUT_S)
+        if on_heartbeat and now >= next_beat:
+            on_heartbeat()
+            next_beat = now + HEARTBEAT_INTERVAL_S
+        time.sleep(_POLL_INTERVAL_S)
+    stdout, stderr = proc.communicate()
+    return subprocess.CompletedProcess(cmd, proc.returncode or 0, stdout, stderr)
 
 
 def separate_instrumental(
@@ -25,6 +65,7 @@ def separate_instrumental(
     *,
     work_dir: str | Path | None = None,
     model_name: str | None = None,
+    on_heartbeat: Callable[[], None] | None = None,
 ) -> Path:
     """
     Isolate non-vocal audio (music / SFX bed) via Demucs two-stem mode.
@@ -74,14 +115,7 @@ def separate_instrumental(
     ]
     logger.info("Demucs separate: %s", _safe_cmd_for_log(cmd))
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=7200,
-            shell=False,
-        )
+        result = _run_demucs(cmd, on_heartbeat=on_heartbeat)
     except OSError as exc:
         raise SeparationError(f"Unable to run demucs: {exc}") from exc
     except subprocess.TimeoutExpired as exc:

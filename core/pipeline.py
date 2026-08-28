@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -22,6 +23,8 @@ from core.separator import separate_instrumental
 from core.subtitle import generate_subtitles, resolve_subtitle_style_for_video
 from core.transcriber import (
     TranscriptSegment,
+    clamp_asr_segment_timestamps,
+    drop_hallucinated_segments,
     segments_from_json,
     segments_to_json,
     transcribe_audio,
@@ -50,6 +53,66 @@ def _artifact_str(status: JobStatus, key: str, default: str) -> str:
         return default
     text = str(raw).strip()
     return text or default
+
+
+def _artifact_bool(status: JobStatus, key: str, default: bool = False) -> bool:
+    raw = (status.artifacts or {}).get(key)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _artifact_whisper_options(status: JobStatus) -> dict[str, Any]:
+    beam_raw = (status.artifacts or {}).get("whisper_beam")
+    vad_raw = (status.artifacts or {}).get("whisper_vad")
+    opts: dict[str, Any] = {}
+    if beam_raw is not None:
+        try:
+            opts["beam_size"] = max(1, int(str(beam_raw).strip()))
+        except ValueError:
+            pass
+    if vad_raw is not None:
+        opts["vad_filter"] = str(vad_raw).strip().lower() in {"1", "true", "yes", "on"}
+    return opts
+
+
+def _music_source_audio(paths: JobPaths, video: Path) -> Path:
+    """
+    Full-bandwidth audio for Demucs.
+
+    ``paths.audio`` is mono 16 kHz for ASR; separating that leaves the music bed
+    with nothing above 8 kHz, which sounds muffled and buzzy under the dub.
+    """
+    if paths.audio_hq.is_file() and paths.audio_hq.stat().st_size > 0:
+        return paths.audio_hq
+    try:
+        return extract_audio(
+            video,
+            paths.audio_hq,
+            sample_rate=config.MUSIC_SEPARATION_SAMPLE_RATE,
+            channels=config.MUSIC_SEPARATION_CHANNELS,
+        )
+    except AppError as exc:
+        logger.warning(
+            "Could not extract full-bandwidth audio (%s); "
+            "falling back to the 16 kHz ASR track for separation.",
+            exc,
+        )
+        return paths.audio
+
+
+def _load_transcript_segments(paths: JobPaths) -> list[TranscriptSegment] | None:
+    if not paths.transcript.is_file():
+        return None
+    try:
+        segments = segments_from_json(paths.transcript)
+    except Exception:  # noqa: BLE001
+        return None
+    return segments if segments else None
+
+
+def _segments_have_translation(segments: list[TranscriptSegment]) -> bool:
+    return any((seg.translation or "").strip() for seg in segments)
 
 # Rough UI progress (0–100) by stage.
 _STAGE_PROGRESS: dict[str, float] = {
@@ -87,6 +150,7 @@ class JobPaths:
     root: Path
     status_path: Path
     audio: Path
+    audio_hq: Path
     transcript: Path
     ass: Path
     srt: Path
@@ -106,8 +170,9 @@ class PipelineResult:
     video: Path
     audio: Path
     transcript: Path
-    ass: Path
-    srt: Path
+    # None for music-only clips: no subtitles are produced for them.
+    ass: Path | None
+    srt: Path | None
     output: Path
     status_path: Path
     segments: list[TranscriptSegment]
@@ -183,6 +248,7 @@ def _paths_for_root(jid: str, root: Path, output: Path) -> JobPaths:
         root=root,
         status_path=root / "status.json",
         audio=root / "audio.wav",
+        audio_hq=root / "audio_hq.wav",
         transcript=root / "transcript.json",
         ass=root / "subs.ass",
         srt=root / "subs.srt",
@@ -278,6 +344,23 @@ def read_status(path: str | Path) -> JobStatus:
     return JobStatus.from_dict(raw)
 
 
+def _merge_job_artifacts(paths: JobPaths, base: dict[str, str]) -> dict[str, str]:
+    prior: dict[str, str] = {}
+    if paths.status_path.is_file():
+        try:
+            prior_status = read_status(paths.status_path)
+            prior = {
+                str(k): str(v)
+                for k, v in (prior_status.artifacts or {}).items()
+                if v is not None
+            }
+        except PipelineError:
+            pass
+    merged = dict(prior)
+    merged.update(base)
+    return merged
+
+
 def _subtitle_style_kwargs(video_path: Path) -> dict[str, int | str]:
     try:
         width, height = get_video_dimensions(video_path)
@@ -325,6 +408,75 @@ def _resolve_dub_flags(
     return True, False, False
 
 
+def _finish_without_speech(
+    *,
+    paths: JobPaths,
+    status: JobStatus,
+    validated: Path,
+    whisper_model: str,
+    whisper_device: str,
+    ffmpeg_path: str,
+    progress: ProgressFn | None,
+) -> PipelineResult:
+    """
+    Music-only clip: publish the source video untouched.
+
+    Whisper invents subtitle credits over pure music, so those cues are dropped
+    upstream. With nothing real left there is nothing to translate, speak, or
+    burn in — copying keeps the clip usable instead of failing the job or
+    shipping invented subtitles.
+    """
+    _set_stage(
+        paths,
+        status,
+        "render",
+        progress=progress,
+        label="Video không có lời — giữ nguyên bản gốc...",
+    )
+    status.dub = False
+    status.replace_audio = False
+    status.keep_music = False
+    status.duck_original = False
+    status.artifacts["no_speech"] = "true"
+
+    if paths.output.exists():
+        if paths.output.is_dir():
+            raise PipelineError(
+                f"output_path must be a file path, not a directory: {paths.output}"
+            )
+        paths.output.unlink()
+    paths.output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(validated, paths.output)
+    rendered = paths.output.resolve()
+
+    status.artifacts["output"] = str(rendered)
+    status.status = "done"
+    status.stage = "done"
+    status.progress = 100.0
+    status.output = str(rendered)
+    status.error = None
+    write_status(paths.status_path, status)
+    logger.info("Job %s had no real speech; copied source video.", paths.job_id)
+
+    return PipelineResult(
+        job_id=paths.job_id,
+        video=validated,
+        audio=paths.audio,
+        transcript=paths.transcript,
+        ass=None,
+        srt=None,
+        output=rendered,
+        status_path=paths.status_path.resolve(),
+        segments=[],
+        dub=None,
+        mix_with_original=False,
+        ffmpeg=ffmpeg_path,
+        model=whisper_model,
+        device=whisper_device,
+        waiting_review=False,
+    )
+
+
 def _finish_from_transcript(
     *,
     paths: JobPaths,
@@ -341,6 +493,17 @@ def _finish_from_transcript(
     progress: ProgressFn | None,
 ) -> PipelineResult:
     """TTS (optional) → ASS → Demucs/mix → render after transcript is ready."""
+    if not translated:
+        return _finish_without_speech(
+            paths=paths,
+            status=status,
+            validated=validated,
+            whisper_model=whisper_model,
+            whisper_device=whisper_device,
+            ffmpeg_path=ffmpeg_path,
+            progress=progress,
+        )
+
     keep_music, replace_audio, duck_original = _resolve_dub_flags(
         dub=dub,
         keep_music=keep_music,
@@ -394,14 +557,29 @@ def _finish_from_transcript(
                 progress=progress,
                 label="Đang tách nhạc nền (giữ nhạc, bỏ lời gốc)...",
             )
+            def _separate_heartbeat() -> None:
+                write_status(paths.status_path, status)
+
+            reuse_artifacts = bool(getattr(config, "PIPELINE_REUSE_ARTIFACTS", True))
             try:
-                if paths.instrumental.exists():
-                    paths.instrumental.unlink()
-                instrumental = separate_instrumental(
-                    paths.audio,
-                    paths.instrumental,
-                    work_dir=paths.demucs_dir,
-                )
+                if (
+                    reuse_artifacts
+                    and paths.instrumental.is_file()
+                    and paths.instrumental.stat().st_size > 0
+                ):
+                    # Demucs costs ~20 min per 7 min of audio; a re-run of the
+                    # later stages must not pay that again.
+                    instrumental = paths.instrumental.resolve()
+                    logger.info("Reusing existing instrumental: %s", instrumental)
+                else:
+                    if paths.instrumental.exists():
+                        paths.instrumental.unlink()
+                    instrumental = separate_instrumental(
+                        _music_source_audio(paths, validated),
+                        paths.instrumental,
+                        work_dir=paths.demucs_dir,
+                        on_heartbeat=_separate_heartbeat,
+                    )
                 status.artifacts["instrumental"] = str(instrumental)
                 if paths.mixed_audio.exists():
                     paths.mixed_audio.unlink()
@@ -478,6 +656,10 @@ def _finish_from_transcript(
                 f"output_path must be a file path, not a directory: {paths.output}"
             )
         paths.output.unlink()
+
+    def _render_heartbeat() -> None:
+        write_status(paths.status_path, status)
+
     rendered = render_subtitle(
         validated,
         ass_file,
@@ -488,6 +670,8 @@ def _finish_from_transcript(
             status, "duck_original_volume", config.DUB_ORIGINAL_VOLUME
         ),
         dub_volume=_artifact_float(status, "dub_tts_volume", config.DUB_TTS_VOLUME),
+        cover_old_subs=_artifact_bool(status, "cover_old_subs", config.COVER_OLD_SUBS),
+        on_heartbeat=_render_heartbeat,
     )
     status.artifacts["output"] = str(rendered)
 
@@ -532,6 +716,7 @@ def run_pipeline(
     progress: ProgressFn | None = None,
     pause_for_review: bool = False,
     gemini_polish: bool | None = None,
+    artifacts: dict[str, str] | None = None,
 ) -> PipelineResult:
     """
     Run the local pipeline into an isolated job dir + status.json.
@@ -592,13 +777,17 @@ def run_pipeline(
         duck_original=duck_original,
         model=whisper_model,
         device=whisper_device,
-        artifacts={
-            "job_dir": str(paths.root),
-            "planned_output": str(paths.output),
-            "keep_music": str(bool(dub and keep_music)),
-            "duck_original": str(bool(dub and duck_original)),
-            "pause_for_review": str(bool(pause_for_review)),
-        },
+        artifacts=_merge_job_artifacts(
+            paths,
+            {
+                "job_dir": str(paths.root),
+                "planned_output": str(paths.output),
+                "keep_music": str(bool(dub and keep_music)),
+                "duck_original": str(bool(dub and duck_original)),
+                "pause_for_review": str(bool(pause_for_review)),
+                **{k: str(v) for k, v in (artifacts or {}).items()},
+            },
+        ),
     )
     write_status(paths.status_path, status)
     if progress:
@@ -606,41 +795,97 @@ def run_pipeline(
 
     try:
         _set_stage(paths, status, "audio", progress=progress, label="Extracting audio...")
-        if paths.audio.exists():
-            paths.audio.unlink()
-        audio_path = extract_audio(validated, paths.audio)
+        reuse = config.PIPELINE_REUSE_ARTIFACTS
+        if reuse and paths.audio.is_file() and paths.audio.stat().st_size > 0:
+            audio_path = paths.audio.resolve()
+            if progress:
+                progress("Reusing extracted audio...")
+        else:
+            if paths.audio.exists():
+                paths.audio.unlink()
+            audio_path = extract_audio(validated, paths.audio)
         status.artifacts["audio"] = str(audio_path)
 
-        _set_stage(
-            paths,
-            status,
-            "transcribe",
-            progress=progress,
-            label="Transcribing Chinese speech...",
-        )
-        if paths.transcript.exists():
-            paths.transcript.unlink()
-        segments = transcribe_audio(
-            audio_path,
-            language=config.SOURCE_LANGUAGE,
-            model_size=whisper_model,
-            device=whisper_device,
-        )
+        whisper_opts = _artifact_whisper_options(status)
+        translated_ready: list[TranscriptSegment] | None = None
+        asr_segments: list[TranscriptSegment] | None = None
+        if reuse:
+            loaded = _load_transcript_segments(paths)
+            if loaded and _segments_have_translation(loaded):
+                translated_ready = clamp_asr_segment_timestamps(loaded)
+            elif loaded and any((seg.text or "").strip() for seg in loaded):
+                asr_segments = loaded
 
-        _set_stage(
-            paths,
-            status,
-            "translate",
-            progress=progress,
-            label="Translating to Vietnamese...",
-        )
-        translated = translate_segments(segments)
-        transcript_path = segments_to_json(translated, paths.transcript)
-        status.artifacts["transcript"] = str(transcript_path)
-        status.artifacts["segments"] = str(len(translated))
+        if translated_ready is None:
+            if asr_segments is None:
+                _set_stage(
+                    paths,
+                    status,
+                    "transcribe",
+                    progress=progress,
+                    label="Transcribing Chinese speech...",
+                )
 
-        use_gemini = gemini_polish if gemini_polish is not None else config.GEMINI_POLISH_ENABLED
-        if use_gemini and (config.GEMINI_API_KEY or "").strip():
+                def _heartbeat() -> None:
+                    write_status(paths.status_path, status)
+
+                asr_segments = transcribe_audio(
+                    audio_path,
+                    language=config.SOURCE_LANGUAGE,
+                    model_size=whisper_model,
+                    device=whisper_device,
+                    on_progress=_heartbeat,
+                    **whisper_opts,
+                )
+            else:
+                if progress:
+                    progress("Reusing ASR transcript...")
+                asr_segments = clamp_asr_segment_timestamps(asr_segments)
+
+            asr_segments = drop_hallucinated_segments(asr_segments)
+            if not asr_segments:
+                # Music-only clip: skip translation/TTS/subtitles entirely.
+                segments_to_json([], paths.transcript, overwrite=True)
+                status.artifacts["segments"] = "0"
+                return _finish_without_speech(
+                    paths=paths,
+                    status=status,
+                    validated=validated,
+                    whisper_model=whisper_model,
+                    whisper_device=whisper_device,
+                    ffmpeg_path=ffmpeg_path,
+                    progress=progress,
+                )
+
+            _set_stage(
+                paths,
+                status,
+                "translate",
+                progress=progress,
+                label="Translating to Vietnamese...",
+            )
+            translated = translate_segments(asr_segments)
+            transcript_path = segments_to_json(
+                translated, paths.transcript, overwrite=True
+            )
+            status.artifacts["transcript"] = str(transcript_path)
+            status.artifacts["segments"] = str(len(translated))
+        else:
+            translated = translated_ready
+            if progress:
+                progress("Reusing translated transcript...")
+            status.artifacts["transcript"] = str(paths.transcript.resolve())
+            status.artifacts["segments"] = str(len(translated))
+
+        skip_gemini = _artifact_bool(status, "skip_gemini_polish", False)
+        use_gemini = (
+            not skip_gemini
+            and (
+                gemini_polish if gemini_polish is not None else config.GEMINI_POLISH_ENABLED
+            )
+            and (config.GEMINI_API_KEY or "").strip()
+        )
+        if use_gemini:
             from core.translator_gemini import polish_segments_gemini
 
             _set_stage(
@@ -650,10 +895,23 @@ def run_pipeline(
                 progress=progress,
                 label="Gemini đang sửa bản dịch...",
             )
-            translated = polish_segments_gemini(translated)
-            transcript_path = segments_to_json(translated, paths.transcript)
-            status.artifacts["transcript"] = str(transcript_path)
-            status.artifacts["gemini_polished"] = "true"
+            try:
+                translated = polish_segments_gemini(translated)
+                transcript_path = segments_to_json(
+                    translated, paths.transcript, overwrite=True
+                )
+                status.artifacts["transcript"] = str(transcript_path)
+                status.artifacts["gemini_polished"] = "true"
+            except TranslationError as exc:
+                if getattr(exc, "stage", None) == "gemini":
+                    warn = str(exc)
+                    status.artifacts["gemini_warning"] = warn
+                    write_status(paths.status_path, status)
+                    logger.warning("Gemini polish skipped for %s: %s", paths.job_id, warn)
+                    if progress:
+                        progress("Gemini lỗi — dùng bản dịch gốc: " + warn[:120])
+                else:
+                    raise
 
         if pause_for_review:
             status.status = "waiting_review"

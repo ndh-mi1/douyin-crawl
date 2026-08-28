@@ -20,9 +20,19 @@ def _safe_cmd_for_log(cmd: list[str]) -> str:
     return " ".join(cmd)
 
 
-def extract_audio(video_path: str | Path, output_path: str | Path) -> Path:
+def extract_audio(
+    video_path: str | Path,
+    output_path: str | Path,
+    *,
+    sample_rate: int | None = None,
+    channels: int | None = None,
+) -> Path:
     """
-    Extract mono 16 kHz PCM WAV audio from a local video file.
+    Extract PCM WAV audio from a local video file.
+
+    Defaults to mono 16 kHz for ASR. Music separation must pass the source rate
+    and stereo instead, or the instrumental bed loses everything above 8 kHz and
+    sounds muffled.
 
     Raises:
         VideoInputError: missing/invalid paths or refuse overwrite
@@ -71,9 +81,9 @@ def extract_audio(video_path: str | Path, output_path: str | Path) -> Path:
         str(source.resolve()),
         "-vn",
         "-ac",
-        str(AUDIO_CHANNELS),
+        str(int(channels or AUDIO_CHANNELS)),
         "-ar",
-        str(AUDIO_SAMPLE_RATE),
+        str(int(sample_rate or AUDIO_SAMPLE_RATE)),
         "-c:a",
         "pcm_s16le",
         "-n",

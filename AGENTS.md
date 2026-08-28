@@ -25,17 +25,22 @@ Local files and direct CDN URLs remain supported inputs; they do **not** replace
 4. **Douyin ingestion is mandatory** — do not downgrade to manual-upload-only; do not mark it `BLOCKED` only because it is hard.
 5. Still: no Docker/DB; no credential harvesting; no commercial CAPTCHA-solving SaaS.
 
-Primary stack (current defaults): Python 3.11+, FFmpeg, faster-whisper, **auto MT** (Google→MyMemory), **edge-tts** `vi-VN-NamMinhNeural`, Demucs keep-music, modular pipeline. Web UI pauses for **translation review** before TTS/render.
+Primary stack (current defaults): Python 3.11+, FFmpeg, faster-whisper, **auto MT** (Google→MyMemory), **edge-tts** `vi-VN-NamMinhNeural`, **dub-over-original mix** (`duck`), modular pipeline. Web UI pauses for **translation review** before TTS/render.
+
+Demucs keep-music is **opt-in only** (user decision 2026-08-28): its bed sounded buzzy and it cost ~20 min per 7-min clip.
 
 ## CURRENT STATUS
 
 | Item | Reality |
 |------|---------|
 | Phase | **0–15** (channel feed + Gemini polish in progress) |
-| Working e2e | **#/pc-setup/daily** feed + **#/pc-setup/videos** dịch/xem → MT → Gemini → MP4 |
-| Web UI | **PC.Setup** — tab ① Tự động kênh · ② Dịch & xem (list + player) |
-| Quality defaults | Preset Chuẩn/Xịn; 9:16 ASS; MT context; keep-music → Demucs or **duck fallback**; Edge NamMinh `-5%` on Xịn |
+| Working e2e | **#/kenh/<id>** chạy kênh + **#/dich-le** dịch link lẻ → MT → Gemini → MP4 |
+| Web UI | **douyin-crawl** — landing `#/kenh` là menu thẻ kênh (+ Thêm kênh); `#/kenh/<id>` = tool riêng + hàng đợi + MP4 (nút Tải để đăng Reels); `#/dich-le` = link lẻ |
+| Feed | **Đa kênh, tối đa 5** (`FEED_MAX_CHANNELS`), **mỗi kênh có cấu hình riêng** (tên, clip/ngày, âm thanh, preset, Gemini), con trỏ riêng, lỗi cô lập; API `/api/channels` |
+| Quality defaults | Preset Xịn mặc định; 9:16 ASS; MT context; **dub-over (`duck`) mặc định**, bed 0.22 / dub 1.12; Edge NamMinh `+0%` (bỏ `-5%` vì dub tụt sau thoại gốc); Gemini nhận ngân sách ký tự theo thời lượng cue |
+| ASR device | CPU. CUDA gated behind a real decode probe (`core/cuda_probe.py`); this machine lacks `cublas64_12.dll` |
 | Known ops | Cookies: `temp/douyin_cookies.txt` (extension export); `/note/` URLs rejected; dedupe → tick Tải lại |
+| Channel listing | **Playwright Chromium** đọc JSON của chính trang kênh (yt-dlp không còn extractor trang user; HTTP thuần bị captcha). Cài một lần: `python -m playwright install chromium`. Profile bền `temp/douyin_browser`; captcha → mở cửa sổ cho người dùng tự xác minh |
 | Not implemented | Auto Facebook upload; paid APIs |
 | Docs truth | `docs/` + `.cursor/rules/`. |
 

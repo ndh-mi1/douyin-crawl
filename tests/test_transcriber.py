@@ -66,6 +66,21 @@ def test_segments_to_json_refuses_overwrite(tmp_path: Path) -> None:
         segments_to_json([TranscriptSegment(0, 1, "x")], path)
 
 
+def test_clamp_asr_segment_timestamps() -> None:
+    from core.transcriber import clamp_asr_segment_timestamps
+
+    long = TranscriptSegment(
+        92.57,
+        373.86,
+        "最后多说一句",
+        translation="Cuối cùng",
+    )
+    out = clamp_asr_segment_timestamps([long])
+    assert len(out) == 1
+    assert out[0].end - out[0].start < 20.0
+    assert out[0].end < 110.0
+
+
 def test_resolve_device_auto_without_cuda() -> None:
     fake_ct2 = MagicMock()
     fake_ct2.get_cuda_device_count.return_value = 0
@@ -155,6 +170,70 @@ def test_transcribe_empty_transcript_error(sample_wav: Path) -> None:
         transcribe_audio(sample_wav, holder=holder)
 
 
+def test_music_only_clip_yields_no_cues_instead_of_an_error(sample_wav: Path) -> None:
+    """Whisper doubting every cue means music, not a broken file."""
+    fake_model = MagicMock()
+    fake_model.transcribe.return_value = (
+        iter(
+            [
+                SimpleNamespace(
+                    start=0.0,
+                    end=2.0,
+                    text="中文字幕小组",
+                    no_speech_prob=0.94,
+                    avg_logprob=-1.6,
+                )
+            ]
+        ),
+        SimpleNamespace(),
+    )
+    holder = WhisperModelHolder(
+        model_factory=lambda *a, **k: fake_model,
+        device="cpu",
+        compute_type="int8",
+    )
+    assert transcribe_audio(sample_wav, holder=holder) == []
+
+
+def test_confident_cue_survives_the_low_confidence_filter(sample_wav: Path) -> None:
+    fake_model = MagicMock()
+    fake_model.transcribe.return_value = (
+        iter(
+            [
+                SimpleNamespace(
+                    start=0.0,
+                    end=2.0,
+                    text="你好，今天天气不错",
+                    no_speech_prob=0.05,
+                    avg_logprob=-0.3,
+                )
+            ]
+        ),
+        SimpleNamespace(),
+    )
+    holder = WhisperModelHolder(
+        model_factory=lambda *a, **k: fake_model,
+        device="cpu",
+        compute_type="int8",
+    )
+    segments = transcribe_audio(sample_wav, holder=holder)
+    assert [s.text for s in segments] == ["你好，今天天气不错"]
+
+
+def test_drop_hallucinated_segments() -> None:
+    from core.transcriber import drop_hallucinated_segments
+
+    segments = [
+        TranscriptSegment(start=0.0, end=2.0, text="中文字幕小组"),
+        TranscriptSegment(start=2.0, end=4.0, text="中文字幕提供者不得翻唱或使用。"),
+        TranscriptSegment(start=4.0, end=6.0, text="请订阅我的频道"),
+        TranscriptSegment(start=6.0, end=8.0, text="Thank you"),
+        TranscriptSegment(start=8.0, end=10.0, text="这台车我洗了三个小时"),
+    ]
+    kept = drop_hallucinated_segments(segments)
+    assert [s.text for s in kept] == ["这台车我洗了三个小时"]
+
+
 def test_model_load_failure_becomes_transcription_error(sample_wav: Path) -> None:
     def boom(*_a, **_k):
         raise RuntimeError("invalid model name")
@@ -215,3 +294,38 @@ def test_missing_faster_whisper_import(sample_wav: Path) -> None:
     with patch("builtins.__import__", side_effect=guarded):
         with pytest.raises(TranscriptionError, match="could not be imported"):
             holder.get_model()
+
+
+def test_auto_device_uses_cpu_when_cuda_probe_fails() -> None:
+    with (
+        patch("ctranslate2.get_cuda_device_count", return_value=1),
+        patch("core.cuda_probe.cuda_usable", return_value=False),
+    ):
+        assert _resolve_device_and_compute("auto", "float16") == ("cpu", "int8")
+
+
+def test_auto_device_uses_cuda_when_probe_passes() -> None:
+    with (
+        patch("ctranslate2.get_cuda_device_count", return_value=1),
+        patch("core.cuda_probe.cuda_usable", return_value=True),
+    ):
+        assert _resolve_device_and_compute("auto", "float16") == ("cuda", "float16")
+
+
+def test_cuda_probe_caches_verdict(tmp_path: Path) -> None:
+    from core import cuda_probe
+
+    calls: list[int] = []
+
+    def fake_run(timeout_s: int) -> bool:
+        calls.append(timeout_s)
+        return False
+
+    with (
+        patch.object(cuda_probe, "_cache_path", return_value=tmp_path / "probe.json"),
+        patch.object(cuda_probe, "_run_probe", side_effect=fake_run),
+    ):
+        assert cuda_probe.cuda_usable() is False
+        assert cuda_probe.cuda_usable() is False
+
+    assert len(calls) == 1

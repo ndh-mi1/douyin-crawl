@@ -16,6 +16,11 @@ edge-tts>=6.1.0
 # Douyin ingestion (Phase 13) — strategy default
 yt-dlp>=2024.8.0
 
+# Douyin channel listing: yt-dlp has no user-page extractor and plain HTTP hits
+# the captcha page, so a real browser reads the profile's own listing JSON.
+# After installing:  python -m playwright install chromium
+playwright>=1.45.0
+
 # Local TTS via Windows SAPI / other OS backends (Phase 6+)
 pyttsx3>=2.90
 

@@ -17,7 +17,225 @@ Entry format:
 
 ---
 
-**Status:** IN PROGRESS (2026-08-27) — Phase 15 channel feed + Gemini + multi-page UI.
+## 2026-08-29 (Lồng tiếng tụt dần sau thoại gốc)
+
+- Phase: 15
+- What changed: Đo job `20260828_175121`: dub trôi từ +0.9 s tới **+4.8 s** qua chuỗi
+  7 câu liền nhau, rồi reset về ~0 ở khoảng lặng. Gốc rễ: câu tiếng Việt cần ~2.5 s
+  trong khe tiếng Trung ~1.2 s, mà trần tăng tốc quá thấp nên phần tràn dồn sang câu
+  sau. Ba thay đổi: (1) Gemini polish nhận `giay` + `toi_da_ky_tu` mỗi cue
+  (`budget_chars`, `TTS_VI_CHARS_PER_SEC=15`) và được yêu cầu rút gọn cho vừa;
+  (2) `TTS_EDGE_RATE_QUALITY` `-5%` → `+0%` (preset Xịn đang cố tình đọc chậm);
+  (3) `TTS_MAX_TEMPO_BACKLOG` 1.35 → 1.5 và boost theo backlog mạnh hơn
+  (`min(0.3, backlog*0.2)` từ ngưỡng 0.2 s).
+- Files changed: `core/translator_gemini.py`, `core/tts.py`, `config.py`, `AGENTS.md`,
+  `tests/test_tts.py`, `tests/test_gemini_polish.py`, `docs/PROGRESS.md`, `docs/TODO.md`
+- Tests run: `pytest tests -q` — 193 passed
+- Result: Mô phỏng 7 cue liền nhau (mỗi cue 2 s, cần 2.5 s): độ trễ ổn định ở **+0.35 s**
+  thay vì tích lũy. Chưa nghe kiểm chứng trên clip thật.
+- Known issues: Chỉ preset Xịn có Gemini rút gọn; preset Nhanh/Chuẩn vẫn dựa vào tăng tốc.
+- Next step: Chạy lại một clip nhiều thoại và nghe xem dub đã bám thoại gốc chưa.
+
+## 2026-08-29 (Job kẹt "đang chạy 95%" sau khi restart Web UI)
+
+- Phase: 15
+- What changed: Khi Web UI bị tắt/khởi động lại giữa chừng, luồng xử lý chết theo
+  nhưng `status.json` vẫn `running`, nên UI báo "treo" vĩnh viễn dù FFmpeg đã render
+  xong file. Thêm hook startup `_recover_orphan_jobs`: job còn `running`/`pending`
+  sẽ được kiểm tra bằng `_is_playable` (ffprobe qua `get_media_duration`) trên
+  `output`/`planned_output` — đọc được thời lượng thì đánh dấu `done`, không thì
+  `error` kèm hướng dẫn chạy lại.
+- Files changed: `webui.py`, `tests/test_webui.py`, `docs/PROGRESS.md`, `docs/TODO.md`
+- Tests run: `pytest tests/test_webui.py -q` (20 passed), `pytest tests -q` (190 passed
+  trước khi thêm test mới)
+- Result: Job `20260828_175121_dy_7638973945265998068` thực ra đã render xong
+  (`output/7638973945265998068_vi.mp4`, 720×1280, 398.9 s, h264+aac) — đã chuyển sang
+  `done`. Job `20260828_183529_dy_7660107608901099599` bị cắt giữa chừng → `error`.
+- Known issues: File 235 MB (~4.7 Mbps) cho clip 6.6 phút là khá nặng để đăng Reels.
+- Next step: Không restart Web UI khi đang có job chạy; nếu buộc phải, job dở sẽ tự
+  được đánh dấu lại ở lần khởi động sau.
+
+## 2026-08-29 (Whisper bịa phụ đề trên clip chỉ có nhạc)
+
+- **Phase:** 16 (chất lượng ASR)
+- **What changed:**
+  - **Triệu chứng:** kênh 2 (Thể dục) có clip không lời tiếng Trung nhưng output vẫn ra sub/lồng tiếng "Nhóm phụ đề tiếng Trung". Transcript thật: một segment duy nhất `中文字幕小组`, clip khác là `中文字幕提供者不得翻唱或使用。` — đây là ảo giác kinh điển của Whisper trên nhạc/im lặng, lấy từ credit phụ đề trong dữ liệu huấn luyện.
+  - `core/transcriber.py`: hai lớp lọc. (1) `drop_hallucinated_segments` bỏ cue khớp mẫu credit phụ đề (字幕 / 翻译 / 订阅 / 点赞 / 打赏 / 明镜 / "Thank you"…). (2) Trong lúc thu segment, bỏ cue mà **chính Whisper nghi ngờ** — `no_speech_prob > WHISPER_MAX_NO_SPEECH_PROB (0.6)` **và** `avg_logprob < WHISPER_MIN_AVG_LOGPROB (-1.0)`; hai điều kiện phải cùng đúng để không cắt nhầm thoại thật.
+  - `transcribe_audio` khi bị lọc sạch **trả list rỗng** thay vì lỗi (chỉ raise khi Whisper không ra segment nào — file câm/hỏng).
+  - `core/pipeline.py`: `_finish_without_speech` — clip không có lời thì **copy nguyên video gốc** ra output, bỏ qua dịch/TTS/sub, đánh dấu `no_speech=true`. `PipelineResult.ass/.srt` nay có thể `None`.
+- **Files changed:** `core/transcriber.py`, `core/pipeline.py`, `config.py`, `tests/test_transcriber.py`, `tests/test_pipeline.py`
+- **Tests run:** `pytest` — **190 passed**. Test mới: clip toàn cue đáng ngờ → rỗng thay vì lỗi; cue tự tin vẫn giữ; lọc đúng 4 mẫu ảo giác thật và giữ câu thoại thật; pipeline clip nhạc → copy video gốc, không gọi translate/subtitle/render.
+- **Result:** Kiểm tra bộ lọc trên đúng các chuỗi lấy từ transcript hỏng: bỏ `中文字幕小组`, `中文字幕提供者不得翻唱或使用。`, `请订阅我的频道`; giữ `这台车我洗了三个小时`, `付出了多少 身材知道`.
+- **Known issues:** Lời **bài hát** (vd "I love you, almost for a beat") không khớp mẫu credit; chỉ lớp `no_speech_prob`/`avg_logprob` chặn được, chưa xác minh trên clip thật. Các job đã lỗi/đã xuất trước đó **không** tự chạy lại.
+- **Next step:** Chạy lại vài clip kênh Thể dục để xác nhận không còn sub bịa.
+
+## 2026-08-29 (Sửa lỗi «Unsupported URL» khi lấy danh sách kênh)
+
+- **Phase:** 16 (Douyin listing)
+- **What changed:**
+  - **Chẩn đoán:** yt-dlp 2026.08.19 không còn extractor trang user Douyin — `--list-extractors` chỉ có `Douyin` (video đơn), nên mọi link `/user/<sec_uid>` đều `ERROR: Unsupported URL` rồi rơi về generic. Gọi HTTP thuần với 70 cookies + header giống Edge cũng chỉ nhận 6 KB trang `验证码中间页`: Douyin ký request danh sách bằng `a_bogus` sinh trong JS của trang.
+  - `core/douyin_source/strategies/browser.py` (mới): Chromium qua Playwright mở trang kênh bằng **profile bền** `temp/douyin_browser` + cookies người dùng, nghe event `response` để bắt JSON `aweme/post` mà chính trang gọi, cuộn tới khi đủ số video hoặc feed ngừng lớn (dừng sau 4 vòng không thêm). Gặp captcha ở chế độ ngầm thì mở lại cửa sổ hiện để người dùng tự xác minh rồi đi tiếp — **không dùng dịch vụ giải captcha**.
+  - `discovery.list_account_videos`: browser là chiến lược chính, yt-dlp là dự phòng; khi cả hai hỏng thì báo lỗi của browser vì nó mới là thông điệp hành động được.
+  - `resolver`: link kênh copy từ app mang `?from_tab_name=main&vid=…` (mở đè một video) — nay cắt query, chuẩn hoá về `/user/<id>`.
+  - `config.py`: `DOUYIN_LIST_STRATEGY` (browser|ytdlp), `DOUYIN_BROWSER_HEADLESS`, `DOUYIN_BROWSER_TIMEOUT_S`, `DOUYIN_BROWSER_PROFILE_DIR`, `DOUYIN_BROWSER_LOGIN_WAIT_S`. `requirements.txt`: thêm `playwright`.
+  - `scripts/probe_user_page.py`: chạy thử chiến lược browser cho một link kênh khi cần chẩn đoán.
+- **Files changed:** `core/douyin_source/strategies/browser.py`, `core/douyin_source/discovery.py`, `core/douyin_source/resolver.py`, `config.py`, `requirements.txt`, `scripts/probe_user_page.py`, `tests/test_douyin_source.py`
+- **Tests run:** `pytest` — **184 passed**. Test mới: đọc JSON danh sách của trang, cắt query khỏi link kênh, browser đi trước rồi mới fallback yt-dlp, lỗi browser thắng khi cả hai hỏng.
+- **Result:** Chạy thật trên kênh người dùng gửi. Lần đầu Douyin hỏi xác minh → cửa sổ mở, xác minh xong đọc được 21 video. Lần sau **chạy ngầm 15 giây, thấy 39 video**, không cần cửa sổ (profile giữ session). `discover_account_catalog` trả 10 video đúng thứ tự cũ trước.
+- **Known issues:** Cần cài Chromium một lần (`python -m playwright install chromium`, ~200 MB). Nếu cookies hết hạn, lần chạy đầu sẽ lại mở cửa sổ xác minh.
+- **Next step:** Thêm kênh trên `#/kenh` và chạy thử một ngày.
+
+## 2026-08-28 (UI xoay quanh kênh — landing menu kênh)
+
+- **Phase:** 16 (UI theo kênh)
+- **What changed:**
+  - **Mỗi kênh có cấu hình riêng.** `ChannelConfig{url, name, daily_limit, audio_mode, quality_preset, gemini_polish, pause_for_review, enabled}` thay cho một bộ tuỳ chọn dùng chung; `FeedConfig.channels` giữ danh sách. `channel_urls` / `channel_url` còn lại dưới dạng property nên code cũ vẫn chạy. `FeedConfig.from_dict` đọc file cũ (một kênh, hoặc `channel_urls` phẳng) và biến các tuỳ chọn toàn cục cũ thành mặc định cho từng kênh, nên nâng cấp không âm thầm đổi cách kênh đang chạy.
+  - `channel_id_for(url)` — slug + 6 ký tự sha1 — làm định danh ổn định cho route và cho artifact của job.
+  - `run_channel_feed(only_channel_id=...)` chạy đúng một kênh (nút "Chạy kênh này"), bỏ qua kênh `enabled=False`, và mỗi kênh dùng preset/âm thanh của chính nó. Job ghi thêm `feed_channel_id` / `feed_channel_name`.
+  - `add_channel` / `update_channel` / `remove_channel` trong `core/channel_feed.py`; xoá kênh dọn luôn tiến độ của kênh đó trong state.
+  - `webui.py`: `GET/POST /api/channels`, `GET/POST/DELETE /api/channels/{id}` (kèm tóm tắt: số MP4 đã xuất, số video chờ, lỗi gần nhất); `/api/library?channel_id=` lọc theo kênh; `/api/feed/refresh-catalog` và `/api/feed/run` nhận `channel_id`.
+  - **UI:** landing `#/kenh` là lưới thẻ kênh + nút "Thêm kênh"; `#/kenh/<id>` mở trang kênh (cấu hình riêng, hàng đợi Douyin, danh sách MP4 của kênh kèm nút **Tải MP4** để đăng Reels); `#/dich-le` giữ chỗ dịch một link lẻ. Link `#/pc-setup/videos` kiểu cũ vẫn về trang dịch lẻ.
+- **Files changed:** `core/channel_feed.py`, `webui.py`, `webui_static/index.html`, `tests/test_channel_feed.py`, `tests/test_webui.py`
+- **Tests run:** `pytest` — **180 passed**. Test mới: mỗi kênh giữ cấu hình riêng, config cũ thành mặc định cho kênh, channel_id ổn định/không trùng, chạy một kênh, bỏ qua kênh tắt, hai kênh chạy hai preset khác nhau, CRUD kênh qua API, chặn vượt trần kênh, library lọc theo kênh.
+- **Result:** Kiểm tra trình duyệt (port tạm 8901): thêm kênh → mở trang kênh → đổi "Chất lượng" sang Nhanh → lưu → quay lại landing → mở lại vẫn là Nhanh → xoá kênh. Không có lỗi JavaScript.
+- **Known issues:** Job cũ (trước thay đổi này) không có `feed_channel_id` nên không hiện trong trang kênh; chúng vẫn xem được ở `/api/library` không lọc. Chưa có nút đăng thẳng lên Facebook Reels — vẫn tải file thủ công.
+- **Next step:** Chạy thật 5 kênh Douyin rồi nghe/xem output.
+
+## 2026-08-28 (Feed nhiều kênh — thử 5 kênh)
+
+- **Phase:** 15 → 16 (feed đa kênh)
+- **What changed:**
+  - `core/channel_feed.py`: `FeedConfig.channel_urls` (tối đa `FEED_MAX_CHANNELS=5`, nhận list / chuỗi nhiều dòng / dấu phẩy, bỏ trùng, giữ thứ tự); `FeedState.channels` map url → `ChannelProgress{catalog, cursor, last_error}`; `refresh_catalog(cfg, url)` + `refresh_all_catalogs`; `pick_next_metas(cfg, state, url)`; `run_channel_feed` lặp từng kênh và **cô lập lỗi theo kênh**.
+  - Feed chạy đúng preset **Xịn**: `_preset_model` + `_preset_artifacts` lặp lại đúng các knob mà UI dùng, truyền qua tham số `artifacts` mới của `run_pipeline` (merge vào `status.artifacts`, base thắng prior).
+  - `FEED_DAILY_LIMIT` 4 → **3 mỗi kênh**; mặc định `audio_mode` của feed `keep_music` → `duck` cho khớp mặc định mới.
+  - `webui.py`: `/api/feed` trả thêm `channels[]`; `/api/feed/refresh-catalog` nhận `channel_url` tuỳ chọn (bỏ trống = làm mới tất cả) và trả tóm tắt từng kênh.
+  - UI: textarea nhiều dòng "mỗi dòng một kênh", nhãn "Video mỗi kênh / ngày", dòng gợi ý tự tính giờ máy chạy, khu "Hàng đợi theo kênh" hiển thị từng kênh với số video còn chờ và lỗi riêng. Không ghi đè textarea khi người dùng đang gõ.
+- **Files changed:** `core/channel_feed.py`, `core/pipeline.py`, `config.py`, `webui.py`, `webui_static/index.html`, `tests/test_channel_feed.py`, `tests/test_webui.py`
+- **Tests run:** `pytest` — **171 passed**. Test mới: chạy hết mọi kênh theo thứ tự, một kênh hỏng không chặn kênh sau, feed dùng đúng knob preset Xịn, mỗi kênh giữ con trỏ riêng, đọc được config một-kênh kiểu cũ, cắt đúng 5 kênh, `/api/feed` trả từng kênh.
+- **Result:** Kiểm tra thật trên trình duyệt (bản Web UI tạm ở cổng 8899, không đụng bản đang mở): dán 3 link → lưu → UI hiện 3 khối kênh riêng, gợi ý đổi thành "3 kênh × 3 clip ≈ 1.6 giờ máy chạy mỗi ngày", không lỗi JavaScript.
+- **Known issues:**
+  - Chưa chạy feed thật với kênh Douyin thật ở chế độ nhiều kênh — mới chỉ test bằng mock và UI.
+  - `feed_state.json` kiểu cũ không migrate (cố ý, xem DECISIONS); lần chạy đầu sẽ quét lại catalog.
+  - Vẫn tuần tự: 5 kênh × 3 clip ≈ 2,5 giờ máy mỗi ngày.
+- **Next step:** Người dùng dán 5 link kênh thật, bấm «Làm mới danh sách» rồi «Chạy hôm nay».
+
+## 2026-08-28 (Benchmark 1 clip + Edge TTS treo vô hạn + dọn dữ liệu)
+
+- **Phase:** 15 (chuẩn bị quy mô nhiều kênh)
+- **What changed:**
+  - Xoá toàn bộ video cũ theo yêu cầu: `output/`, `temp/jobs/`, `temp/douyin/`, `input/` và ~110 MB file thử nghiệm còn sót trong `temp/` (964 MB → 10 KB). Giữ cookies, `feed_config.json`, `local_secrets.env`, `douyin_state.json`, `cuda_probe.json`.
+  - UI theo mặc định mới: chip header "Giữ nhạc" → "Lồng tiếng đè"; gợi ý ô âm thanh nêu rõ tách nhạc chậm hơn ~20 phút/clip; bỏ nhắc Demucs trong thông báo tiến trình.
+  - `scripts/benchmark_clip.py` (mới): đo thời gian từng giai đoạn cho một clip, in tỉ lệ so với realtime và ước tính giờ máy cho 90 clip/ngày. Ép UTF-8 cho stdout vì console Windows cp1252 làm crash bảng kết quả ở ký tự "đ".
+  - **Bug thật phát hiện qua benchmark:** `edge_tts.Communicate.save()` không có timeout. Lần chạy đầu treo **16 phút** ở đúng một câu (`utt_0015_raw.mp3` 0 byte) và không bao giờ tự thoát. Bọc `asyncio.wait_for` với `TTS_EDGE_ATTEMPT_TIMEOUT_S` (mặc định 25 s). Lần chạy sau: hai câu hết giờ đúng như dự kiến rồi phục hồi ở lần thử 2.
+  - `AGENTS.md` + `docs/DECISIONS.md`: ghi mặc định lồng tiếng đè, lý do bỏ Demucs mặc định (bị cho ăn track ASR 16 kHz), và luật CUDA phải qua probe thật.
+- **Files changed:** `scripts/benchmark_clip.py`, `scripts/show_transcript.py`, `core/tts.py`, `core/translator.py`, `config.py`, `tests/test_tts.py`, `tests/test_translator.py`, `webui_static/index.html`, `AGENTS.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/TODO.md`
+- **Tests run:** `pytest` — **162 passed**. Test mới: `test_synthesize_edge_times_out_a_stalled_attempt`, `test_schedule_keeps_cues_ordered_at_the_end_of_the_clip`, `test_translate_segments_sends_only_the_cue_itself`
+- **Result:** cùng một clip **70,9 s**, đo cả hai preset trên CPU.
+
+  | giai đoạn | Xịn (medium, 19 câu) | Nhanh (small, 32 câu) |
+  |---|---|---|
+  | ASR | 2 ph 50 | 1 ph 10 |
+  | MT (+Gemini ở Xịn) | 43 s + 43 s | 1 ph 21 |
+  | TTS | 2 ph 55 | **6 ph 30** |
+  | Render | 3 ph 46 (có blur) | 1 ph 00 (không blur) |
+  | **Tổng** | **~11 ph — 9,3× realtime** | **~10 ph — 8,5× realtime** |
+
+  Preset Nhanh gần như **không nhanh hơn**: ASR tiết kiệm được 100 s thì TTS mất thêm 215 s, vì model `small` cắt thành 32 câu ngắn thay vì 19.
+- **Known issues:**
+  - **Edge TTS là nút thắt lớn nhất, không phải ASR.** Mỗi câu tốn **8–15 giây** dù âm thanh chỉ dài 2–3 giây; đó là chi phí mạng cố định và hiện đang chạy **tuần tự** (`_run_all` gọi từng câu một để tránh rate limit). Chạy song song 4 luồng sẽ cắt được ~4–5 phút mỗi clip.
+  - Render: 3 lớp `boxblur` che sub cũ tốn thêm ~166 s cho clip 71 s (3 ph 46 so với 1 ph 00 khi tắt).
+  - Với nhịp 90 clip/ngày, ~10 phút/clip là **15 giờ máy** — không khả thi nếu không song song hoá TTS và bật NVENC/CUDA.
+  - Google MT trả "No translation was found" cho nhiều câu, cascade rơi xuống MyMemory — tốn ~30 s mỗi lần thử lại.
+  - Chất lượng âm thanh của bản này **chưa được nghe kiểm chứng**.
+- **Bug tiếp theo do người dùng phát hiện khi xem bản Nhanh** ("sub như cứt, bị lặp lại"):
+  - **MT rò ngữ cảnh.** `with_prev_context` nhồi `上文：<câu trước>（<bản dịch trước>）` vào trước mỗi cue. Google/MyMemory không phải LLM nên dịch luôn cả dòng đó và trả về "Ảnh trên: <câu trước>…", khiến **mọi phụ đề hiển thị nội dung câu liền trước**. Preset Xịn trông ổn chỉ vì Gemini viết lại và che lỗi. Đã gỡ bỏ; test cũ `test_translate_segments_adds_context_for_cascade` vốn **khẳng định chính hành vi sai** nên được thay bằng test hồi quy kiểm tra cue 2 không chứa cue 1.
+  - **Sub lệch thứ tự ở cuối clip.** Backlog TTS đẩy câu cuối vượt thời lượng; code chỉ kẹp `end` nên sinh `end (70.9) < start (72.3)` và `write_ass` ném `SubtitleError`, job chết ở 88%. Nay kẹp cả `start`.
+  - Chạy lại preset Nhanh sau khi vá: sub sạch, không lặp, ra MP4 (`output/nhanh_fast_sach.mp4`). Tổng **7 ph 18** cho clip 71 s (**6,2× realtime**): dịch 175 s, TTS 144 s, ASR 55 s, render 60 s. Thời gian TTS và MT dao động mạnh theo mạng (TTS đo được 138 s / 390 s / 144 s giữa các lần chạy cùng preset).
+- **Next step:** Người dùng chọn hướng: bật NVENC + CUDA (gỡ ~60% thời gian), hoặc hàng đợi đa kênh, hoặc auto upload Facebook Reels.
+
+## 2026-08-28 (Bug filter: nhánh giọng nối 2 nơi → lồng tiếng bị đè mất)
+
+- **Triệu chứng:** user “chỉ nghe tiếng gốc, không thấy lồng tiếng”, dù đo được dub có mặt trong mix.
+- **Nguyên nhân:** trong `build_dub_mix_filter`, pad `[speech]` được nối **hai lần** — làm sidechain key cho `sidechaincompress` và làm input cho `amix`. FFmpeg không cho một output pad nối 2 input pad; kết quả không xác định. Đo thực tế trên 20s: graph sai peak **−0,2 dB** vs graph đúng (`asplit`) **−5,2 dB** → alimiter nén liên tục, giọng VI bị đè xuống dưới nhạc.
+- **Fix:** tách `speech_body` rồi `asplit=2[speech][speechkey]`; sidechain dùng `[speechkey]`, amix dùng `[speech]`. Nhánh không-duck giữ `[speech]` như cũ.
+- **Chọn tỉ lệ:** dựng 3 mẫu A/B/C trong `output/mau/` cho user nghe (bed 0.22/0.12/0.06 × dub 1.12/1.6/2.0). User chọn **A** = `DUB_ORIGINAL_VOLUME=0.22`, `DUB_TTS_VOLUME=1.12` (giữ mặc định hiện tại, chỉ khác là graph đã đúng).
+- **Files:** `core/audio_mix.py`
+- **Tests run:** `pytest -q` — 160 passed
+- **Cách chẩn đoán (ghi lại để tái dùng):** cắt mẫu từng lớp vào `output/mau/` (TTS thuần → dub track → output) rồi hỏi user lớp nào mất tiếng; và trừ tín hiệu `[bản mix] - [chỉ nhạc]` bằng `volume=-1` + `amix` để xác nhận dub có thực sự vào mix
+
+---
+
+## 2026-08-28 (Bỏ tách nhạc làm mặc định — chuyển sang lồng tiếng đè)
+
+- **Triệu chứng:** user báo tiếng “rè rè, không ra tiếng người”.
+- **Nguyên nhân:** Demucs được cho ăn `audio.wav` — bản **16 kHz mono** trích cho ASR — trong khi video gốc là 44100 Hz stereo. Nhạc nền mất sạch dải trên 8 kHz → đục, rè. Đã loại trừ loudnorm bằng đo đạc: bỏ loudnorm chỉ đổi nền nhiễu 4 dB (−33,8 vs −29,4 dB).
+- **Fix kỹ thuật:** `extract_audio` nhận `sample_rate`/`channels`; pipeline trích riêng `audio_hq.wav` (44100/stereo, `MUSIC_SEPARATION_*`) cho Demucs, ASR vẫn dùng bản 16 kHz. Có fallback về track cũ nếu trích lỗi. Thêm `JobPaths.audio_hq`.
+- **Quyết định sản phẩm (user 2026-08-28):** **không cần lọc tiếng gốc nữa** → mặc định chuyển sang **lồng tiếng đè** (`duck`). Preset Nhanh/Chuẩn/Xịn đều dùng `duck`; `keep_music` (Demucs) lùi xuống tuỳ chọn nâng cao. `_parse_audio_mode` mặc định `duck`, API `audio_mode` mặc định `duck`, `LS_PRESET` bump `v4`. Lợi: tiết kiệm ~20 phút/clip, hết rè.
+- **Mức nền:** `DUB_ORIGINAL_VOLUME` 0.06 → **0.22** (user chọn) — nền nghe được, sidechain duck vẫn hạ khi có thoại VI.
+- **Files:** `core/audio.py`, `core/pipeline.py`, `config.py`, `webui.py`, `webui_static/index.html`, `tests/test_pipeline.py`
+- **Tests run:** `pytest -q` — 160 passed (thêm `test_demucs_gets_full_bandwidth_audio_not_the_asr_track`)
+- **Verify thật:** render lại job `20260828_084353` ở chế độ duck 22% → `output/dy_7667875888881642467_vi.mp4` 238,6 MB; mức âm đều −18 đến −21 dB suốt 0–200s (trước đây im −91 dB từ giây 60). Render riêng mất ~2 phút vì tái dùng `dub.wav`
+- **Known issues:** 2 câu Edge TTS câm vẫn còn trong bản này (fix retry áp dụng từ lần chạy mới); nhánh `keep_music` nay dùng `audio_hq` nhưng **chưa được nghe kiểm chứng**
+
+---
+
+## 2026-08-28 (Lỗi gốc: lồng tiếng bị kéo sớm cả trăm giây)
+
+- **Triệu chứng:** user báo output “đéo có tiếng”. Đo `dub.wav` từng 30s: có tiếng 0–60s, còn 60–434s im tuyệt đối (−91 dB).
+- **Nguyên nhân:** `_schedule_natural_clips` cho phép kéo một câu sớm vào khoảng trống phía trước mà **không giới hạn khoảng cách**. Gặp khoảng lặng 94s, câu ở 121.98s bị đặt tại 23.88s (log: `TTS segment 4 @ 121.98-125.50 (audio 23.88-30.17)`), 4 câu chồng lên nhau ở đầu video. Đây cũng là nguyên nhân “sub không khớp lồng tiếng” báo hôm 2026-08-27, không phải lỗi ASR clamp.
+- **Fix:** thêm `TTS_MAX_PULL_EARLY_S` (0.6s) — một câu chỉ được bắt đầu sớm hơn mốc gốc tối đa 0,6s; thay `earliest` bằng `floor_start` ở mọi nhánh chọn vị trí. Thêm reuse `instrumental.wav` trong `core/pipeline.py` để chạy lại không tốn 20 phút Demucs.
+- **Files:** `core/tts.py`, `core/pipeline.py`, `config.py`, `tests/test_tts.py`
+- **Tests run:** `pytest -q` — 159 passed. Test `test_schedule_never_pulls_line_across_long_silence` tái hiện đúng ca thật: chạy với `TTS_MAX_PULL_EARLY_S=999` (hành vi cũ) → fail “line dragged 99.4s early”; với fix → pass
+- **Verify thật:** render lại job `20260828_084353` (8 phút nhờ reuse instrumental) → `dub.wav` mới có tiếng ở 0–40s và 120–160s, khớp hai cụm thoại thật; `output/dy_7667875888881642467_vi.mp4` 238,6 MB, job `done`
+- **Điều tra phụ (bác bỏ):** thử ASR trên `vocals.wav` do Demucs tách → 25 câu / phủ tới 427s (so với 8 câu / 139s). Nhưng phần lớn câu thêm là **lời bài hát** nền + `哈哈哈` ảo giác. Clip này thực sự chỉ có ~30s thoại. Kết luận: **không** đổi thứ tự Demucs→ASR, sẽ khiến tool dịch cả lời nhạc
+- **Known issues:** 2 câu Edge TTS câm trong bản này (fix retry chỉ áp dụng từ lần chạy sau)
+
+---
+
+## 2026-08-28 (Heartbeat cho Demucs — hết báo treo nhầm)
+
+- **What changed:** Job `20260828_084353_dy_7667875888881642467` hiện badge “có thể treo” ở bước `separate` 78%, nhưng tiến trình Demucs thật sự đang chạy (PID riêng, ~2900s CPU, 2GB RAM). Nguyên nhân: `separate_instrumental` gọi `subprocess.run` chặn nên không có heartbeat suốt hàng chục phút. Đổi sang `_run_demucs` dùng `Popen` + poll 1s, gọi `on_heartbeat` mỗi 20s; pipeline truyền `_separate_heartbeat` ghi `status.json`. Vì cả ASR lẫn Demucs đã beat 20s nên siết ngưỡng stale: transcribe 150→120s, separate 600→180s (im lặng giờ đúng là treo thật).
+- **Files:** `core/separator.py`, `core/pipeline.py`, `config.py`, `tests/test_separator.py`, `docs/PROGRESS.md`
+- **Tests run:** `pytest -q` — 157 passed (thêm `test_separate_emits_heartbeats_while_running`)
+- **Result:** pass
+- **Known issues:** Edge TTS trả “No audio was received” cho 2/8 câu trong job này → clip câm 16KB; cần retry/đổi giọng. Demucs CPU cho audio 7,2 phút mất hàng chục phút — chưa có % chi tiết, chỉ có heartbeat
+- **Next step:** Job đang chạy vẫn dùng code cũ (không heartbeat); để nó chạy xong rồi restart Web UI để áp fix
+- **Kết quả job:** chạy xong lúc 16:27 → `output/dy_7667875888881642467_vi.mp4` (238 MB, h264 720x1280, aac 48kHz, 433,9s). Demucs mất 20 phút 17 giây cho audio 7,2 phút → xác nhận badge treo trước đó là báo nhầm, không phải lỗi
+- **Sửa kèm:** Edge TTS retry 4 nấc (2 lần cấu hình gốc → bỏ rate/pitch → đổi giọng `TTS_EDGE_VOICE_FALLBACK=vi-VN-HoaiMyNeural`) thay vì 1 retry rồi ghi im lặng; `config.py` + `core/tts.py` + test `test_synthesize_edge_recovers_by_switching_voice`. Suite: 158 passed
+- **Còn ngờ:** ASR chỉ ra 8 câu cho clip 7,2 phút, hở lớn giữa 27,77s và 121,98s — cần user nghe xác nhận đoạn giữa có thoại không
+
+---
+
+## 2026-08-28 (Sửa job ASR treo — CUDA giả khả dụng)
+
+- **What changed:** Job `20260828_064103_dy_7675981225874769326` treo 17 phút ở `transcribe` với CPU ~0%. Log cho thấy Whisper nạp `device=cuda compute_type=float16` vì `ctranslate2.get_cuda_device_count() > 0`, nhưng decode chết/treo do thiếu `cublas64_12.dll`. Thêm `core/cuda_probe.py`: chạy một decode `tiny` trên CUDA trong process con có timeout 90s, cache verdict theo phiên bản ctranslate2 (`temp/cuda_probe.json`) → `auto` chỉ chọn GPU khi decode thật chạy được. Ngoài ra: nạp model ưu tiên `local_files_only=True` (cache) để không phụ thuộc HTTP tới Hugging Face; đặt `HF_HUB_ETAG_TIMEOUT=10`/`HF_HUB_DOWNLOAD_TIMEOUT=60`; heartbeat ASR chạy theo timer 20s (thread nền) nên UI phân biệt được “đang giải mã” vs “treo”, không chỉ beat khi có segment.
+- **Files:** `core/cuda_probe.py` (mới), `core/transcriber.py`, `config.py`, `tests/test_transcriber.py`, `docs/PROGRESS.md`, `docs/TODO.md`
+- **Tests run:** `pytest -q --ignore=tests/test_renderer.py` — 143 passed; probe thật trên máy này: `cuda_usable = False` (`cublas64_12.dll` not found) → resolve về `('cpu','int8')`; ASR CPU medium beam 5 trên audio 71s = ~126s, 18 segment
+- **Result:** pass
+- **Known issues:** GPU vẫn không dùng được đến khi cài CUDA/cuBLAS 12 runtime; xoá `temp/cuda_probe.json` để probe lại sau khi cài
+- **Next step:** kill process Web UI đang treo, restart, tick **Tải lại** và chạy lại link
+
+---
+
+## 2026-08-28 (Tốc độ pipeline)
+
+- **What changed:** Preset Chuẩn → ASR small + duck (tránh Demucs); beam 3/1/5 theo preset; fast bỏ Gemini; tái dùng audio/transcript khi chạy lại; sửa Gemini overwrite transcript; blur render nhẹ hơn
+- **Files:** `config.py`, `core/pipeline.py`, `core/transcriber.py`, `webui.py`, `webui_static/index.html`, `tests/test_webui.py`
+- **Tests run:** pytest — 152 passed
+- **Result:** pass
+- **Known issues:** GPU cần ctranslate2 CUDA (torch.cuda không dùng fallback)
+- **Next step:** restart Web UI; chọn preset Nhanh/Chuẩn; tick Tải lại + chạy lại job cũ sẽ skip ASR nếu còn transcript
+
+---
+
+
+- **Phase:** 15 / Web UI
+- **What changed:** Layout 3 cột chung cho tab ①② (công cụ | video+tiến trình | đã xuất); badge trạng thái đang chạy/treo/lỗi; API `live_state`/`stale`; heartbeat ASR cập nhật `status.json`; Gemini lỗi → skip polish + warning thay vì kill job
+- **Files:** `webui_static/index.html`, `webui.py`, `config.py`, `core/pipeline.py`, `core/transcriber.py`, `tests/test_webui.py`
+- **Tests run:** `pytest` — 152 passed
+- **Result:** pass
+- **Known issues:** treo thật (process die) vẫn cần restart Web UI; CUDA Whisper chưa fix
+- **Next step:** user Ctrl+F5 + restart Web UI; thử preset Nhanh nếu ASR lâu
 
 ---
 
@@ -47,7 +265,17 @@ Entry format:
 
 ---
 
-## 2026-08-28 (UI — Dịch & xem gộp)
+## 2026-08-28 (Full technical audit — CURRENT_STATE + SYSTEM_AUDIT)
+
+- **What:** Static repo audit + `pytest` 151 passed; **no application code changed**
+- **Docs:** `docs/CURRENT_STATE.md`, `docs/SYSTEM_AUDIT.md`
+- **Verified:** Pipeline e2e modular; segment TTS timing; feed catalog window (not full sync); UI PC.Setup 2-tab; persistence JSON-only
+- **Findings:** `config.LOG_FILE` missing (CLI risk); Gemini fail stops job; no mid-pipeline resume; Douyin/Demucs/Edge network deps
+
+
+- **Fix:** Default `GEMINI_MODEL` → `gemini-3.6-flash` (Google retired `gemini-2.0-flash` → HTTP 404)
+- **Files:** `config.py`, `core/translator_gemini.py`
+
 
 - **What changed:** Tab ② gộp form + danh sách + player; bấm Xem không đổi tab; route `#/pc-setup/videos`
 - **Files:** `webui_static/index.html`, docs, tests

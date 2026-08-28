@@ -32,18 +32,23 @@ def build_dub_mix_filter(
 
     if enhance:
         bed_chain = f"[0:a]highpass=f={hp_bed},volume={ovol}[bedraw]"
-        speech_chain = (
+        speech_body = (
             f"[1:a]highpass=f={hp_speech},"
             "acompressor=threshold=0.08:ratio=2.8:attack=5:release=90:makeup=2,"
-            f"volume={dvol}[speech]"
+            f"volume={dvol}"
         )
         if bool(getattr(config, "MIX_SIDECHAIN_DUCK", True)):
+            # The speech pad feeds both the sidechain key and the mix, so it must
+            # be split. Wiring one pad twice makes FFmpeg's output undefined and
+            # measured ~5 dB hotter than the correct graph.
+            speech_chain = f"{speech_body},asplit=2[speech][speechkey]"
             mix_chain = (
-                f"[bedraw][speech]sidechaincompress="
+                f"[bedraw][speechkey]sidechaincompress="
                 f"threshold=0.025:ratio=6:attack=6:release=280:makeup=1[bedduck];"
                 f"[bedduck][speech]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixed]"
             )
         else:
+            speech_chain = f"{speech_body}[speech]"
             mix_chain = (
                 f"[bedraw][speech]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixed]"
             )

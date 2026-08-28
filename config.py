@@ -42,17 +42,32 @@ GLOSSARY_USER_FILE = Path(
 
 SUPPORTED_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm"})
 
+# Hugging Face lookups must fail fast; a filtered network used to stall ASR for
+# many minutes before any model was loaded.
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "10")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+
 # Whisper / speech-to-text (medium+ recommended for readable Chinese subs)
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "medium")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "auto")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "float16")
-WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "5"))
+WHISPER_CUDA_PROBE = os.getenv("WHISPER_CUDA_PROBE", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+}
+WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "3"))
+WHISPER_BEAM_SIZE_FAST = int(os.getenv("WHISPER_BEAM_SIZE_FAST", "1"))
+WHISPER_BEAM_SIZE_QUALITY = int(os.getenv("WHISPER_BEAM_SIZE_QUALITY", "5"))
 WHISPER_VAD_FILTER = os.getenv("WHISPER_VAD_FILTER", "1").strip().lower() not in {
     "0",
     "false",
     "no",
     "off",
 }
+# Clamp ASR segments that span silence/BGM (fixes sub/TTS drift on long Douyin ads).
+WHISPER_MAX_SEGMENT_SEC = float(os.getenv("WHISPER_MAX_SEGMENT_SEC", "18"))
+WHISPER_MIN_CHARS_PER_SEC = float(os.getenv("WHISPER_MIN_CHARS_PER_SEC", "3.5"))
 # Helps Mandarin dialogue ASR; override via env if needed.
 WHISPER_INITIAL_PROMPT = os.getenv(
     "WHISPER_INITIAL_PROMPT",
@@ -112,7 +127,7 @@ COVER_OLD_SUBS = os.getenv("COVER_OLD_SUBS", "1").strip().lower() not in {
 COVER_BAR_HEIGHT_RATIO = float(os.getenv("COVER_BAR_HEIGHT_RATIO", "0.11"))
 # Real Gaussian-ish blur strength for the bottom band (not a transparent black box).
 COVER_BAR_BLUR_RADIUS = int(os.getenv("COVER_BAR_BLUR_RADIUS", "24"))
-COVER_BAR_BLUR_POWER = int(os.getenv("COVER_BAR_BLUR_POWER", "10"))
+COVER_BAR_BLUR_POWER = int(os.getenv("COVER_BAR_BLUR_POWER", "6"))
 # Deprecated: kept for env compatibility; ignored (blur replaces opacity overlay).
 COVER_BAR_OPACITY = float(os.getenv("COVER_BAR_OPACITY", "0.78"))
 
@@ -127,10 +142,23 @@ TTS_ESPEAK_VOICE = os.getenv("TTS_ESPEAK_VOICE", "vi").strip() or "vi"
 TTS_EDGE_VOICE = os.getenv("TTS_EDGE_VOICE", "vi-VN-NamMinhNeural").strip() or (
     "vi-VN-NamMinhNeural"
 )
+# Demucs input quality. The 16 kHz ASR track would cap the music bed at 8 kHz.
+MUSIC_SEPARATION_SAMPLE_RATE = int(os.getenv("MUSIC_SEPARATION_SAMPLE_RATE", "44100"))
+MUSIC_SEPARATION_CHANNELS = int(os.getenv("MUSIC_SEPARATION_CHANNELS", "2"))
+# A dub line may start at most this early relative to its ZH cue.
+TTS_MAX_PULL_EARLY_S = float(os.getenv("TTS_MAX_PULL_EARLY_S", "0.6"))
+# Used only when Edge refuses a sentence with the main voice, to avoid silent clips.
+TTS_EDGE_VOICE_FALLBACK = os.getenv(
+    "TTS_EDGE_VOICE_FALLBACK", "vi-VN-HoaiMyNeural"
+).strip() or "vi-VN-HoaiMyNeural"
+# Cap one Edge synthesis attempt. Its websocket can stall with no data and no
+# error, which froze a job for 16 minutes on a single sentence.
+TTS_EDGE_ATTEMPT_TIMEOUT_S = float(os.getenv("TTS_EDGE_ATTEMPT_TIMEOUT_S", "25"))
 # Optional Edge rate/pitch, e.g. "+0%", "-10Hz" (passed through to edge-tts).
 TTS_EDGE_RATE = os.getenv("TTS_EDGE_RATE", "+0%").strip() or "+0%"
-# Slightly slower for preset «Xịn» (UI may pass per-job).
-TTS_EDGE_RATE_QUALITY = os.getenv("TTS_EDGE_RATE_QUALITY", "-5%").strip() or "-5%"
+# Preset «Xịn» used to read 5% slower, which pushed the dub behind the original
+# speech on back-to-back cues. Natural pace keeps it aligned.
+TTS_EDGE_RATE_QUALITY = os.getenv("TTS_EDGE_RATE_QUALITY", "+0%").strip() or "+0%"
 TTS_EDGE_PITCH = os.getenv("TTS_EDGE_PITCH", "+0Hz").strip() or "+0Hz"
 # Piper ONNX model (Vietnamese). Prefer medium when present; override via env.
 TTS_PIPER_MODEL = os.getenv(
@@ -141,11 +169,17 @@ TTS_PIPER_MODEL = os.getenv(
 TTS_SAMPLE_RATE = int(os.getenv("TTS_SAMPLE_RATE", "0"))
 # Mild speed-up only; prefer natural pace + spill into gaps (avoids chipmunk/garble).
 TTS_MAX_TEMPO = float(os.getenv("TTS_MAX_TEMPO", "1.2"))
-# When TTS backlog drifts past ZH cues, allow a slightly higher tempo cap.
-TTS_MAX_TEMPO_BACKLOG = float(os.getenv("TTS_MAX_TEMPO_BACKLOG", "1.35"))
+# When TTS backlog drifts past ZH cues, allow a higher tempo cap so the dub can
+# catch up within a run of back-to-back cues instead of drifting seconds late.
+TTS_MAX_TEMPO_BACKLOG = float(os.getenv("TTS_MAX_TEMPO_BACKLOG", "1.5"))
+# Characters a Vietnamese Edge voice speaks per second at natural pace. Used to
+# budget translation length so lines fit their cue.
+TTS_VI_CHARS_PER_SEC = float(os.getenv("TTS_VI_CHARS_PER_SEC", "15"))
 
 # Dub / mix — clearer VI speech over bed (sidechain duck + light compression)
-DUB_ORIGINAL_VOLUME = float(os.getenv("DUB_ORIGINAL_VOLUME", "0.06"))
+# Default dub mode rides over the original audio, so the bed must stay audible;
+# the sidechain duck pulls it down whenever the Vietnamese voice speaks.
+DUB_ORIGINAL_VOLUME = float(os.getenv("DUB_ORIGINAL_VOLUME", "0.22"))
 DUB_TTS_VOLUME = float(os.getenv("DUB_TTS_VOLUME", "1.12"))
 # Instrumental bed under TTS (after Demucs); sidechain duck lowers bed when speech plays
 MUSIC_BED_VOLUME = float(os.getenv("MUSIC_BED_VOLUME", "0.38"))
@@ -191,6 +225,24 @@ DOUYIN_COOKIES_FILE = os.getenv("DOUYIN_COOKIES_FILE", "").strip()
 # yt-dlp --cookies-from-browser value, e.g. chrome / edge / firefox (user's own browser).
 DOUYIN_COOKIES_FROM_BROWSER = os.getenv("DOUYIN_COOKIES_FROM_BROWSER", "").strip()
 
+# Channel listing. yt-dlp has no Douyin *user page* extractor and plain HTTP
+# gets the captcha interstitial, so a real browser drives the profile page and
+# reads the listing JSON the page itself requests. See docs/DECISIONS.md.
+DOUYIN_LIST_STRATEGY = os.getenv("DOUYIN_LIST_STRATEGY", "browser").strip().lower()
+# Whisper hallucinates subtitle credits over music-only clips. Drop a cue when
+# the model itself doubts there was speech (both thresholds must be crossed).
+WHISPER_MAX_NO_SPEECH_PROB = float(os.getenv("WHISPER_MAX_NO_SPEECH_PROB", "0.6"))
+WHISPER_MIN_AVG_LOGPROB = float(os.getenv("WHISPER_MIN_AVG_LOGPROB", "-1.0"))
+DOUYIN_BROWSER_HEADLESS = os.getenv("DOUYIN_BROWSER_HEADLESS", "1") not in {"0", "false", "False"}
+DOUYIN_BROWSER_TIMEOUT_S = float(os.getenv("DOUYIN_BROWSER_TIMEOUT_S", "90"))
+# Persistent Chromium profile: keeps the Douyin session the user signed in with,
+# so a captcha cleared once is not asked again on every run.
+DOUYIN_BROWSER_PROFILE_DIR = os.getenv(
+    "DOUYIN_BROWSER_PROFILE_DIR", str(TEMP_DIR / "douyin_browser")
+)
+# How long to wait for the person to clear a captcha in the visible window.
+DOUYIN_BROWSER_LOGIN_WAIT_S = float(os.getenv("DOUYIN_BROWSER_LOGIN_WAIT_S", "240"))
+
 # Channel feed (daily auto scrape)
 FEED_CONFIG_FILE = Path(
     os.getenv("FEED_CONFIG_FILE", str(TEMP_DIR / "feed_config.json"))
@@ -198,8 +250,10 @@ FEED_CONFIG_FILE = Path(
 FEED_STATE_FILE = Path(
     os.getenv("FEED_STATE_FILE", str(TEMP_DIR / "feed_state.json"))
 ).expanduser()
-FEED_DAILY_LIMIT = int(os.getenv("FEED_DAILY_LIMIT", "4"))
+# Per channel, per day. 5 channels x 3 clips is roughly 2.5 h of CPU here.
+FEED_DAILY_LIMIT = int(os.getenv("FEED_DAILY_LIMIT", "3"))
 FEED_CATALOG_LIMIT = int(os.getenv("FEED_CATALOG_LIMIT", "100"))
+FEED_MAX_CHANNELS = int(os.getenv("FEED_MAX_CHANNELS", "5"))
 FEED_SCHEDULER_ENABLED = os.getenv("FEED_SCHEDULER_ENABLED", "1").strip().lower() not in {
     "0",
     "false",
@@ -210,7 +264,7 @@ FEED_CHECK_INTERVAL_S = int(os.getenv("FEED_CHECK_INTERVAL_S", "3600"))
 
 # Gemini polish (user-provided API key; network)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip() or "gemini-2.0-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip() or "gemini-3.6-flash"
 GEMINI_POLISH_ENABLED = os.getenv("GEMINI_POLISH_ENABLED", "1").strip().lower() not in {
     "0",
     "false",
@@ -221,6 +275,19 @@ GEMINI_CHUNK_LINES = int(os.getenv("GEMINI_CHUNK_LINES", "24"))
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.25"))
 GEMINI_MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192"))
 GEMINI_TIMEOUT_S = float(os.getenv("GEMINI_TIMEOUT_S", "120"))
+# Job UI: seconds without status.json update before showing «treo» (per stage)
+JOB_STALE_SECS_DEFAULT = int(os.getenv("JOB_STALE_SECS", "120"))
+# ASR and Demucs now beat every ~20s while working, so silence really is a hang.
+JOB_STALE_SECS_TRANSCRIBE = int(os.getenv("JOB_STALE_SECS_TRANSCRIBE", "120"))
+JOB_STALE_SECS_SEPARATE = int(os.getenv("JOB_STALE_SECS_SEPARATE", "180"))
+JOB_STALE_SECS_TTS = int(os.getenv("JOB_STALE_SECS_TTS", "300"))
+JOB_STALE_SECS_RENDER = int(os.getenv("JOB_STALE_SECS_RENDER", "1800"))
+PIPELINE_REUSE_ARTIFACTS = os.getenv("PIPELINE_REUSE_ARTIFACTS", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
 
 
 def ensure_directories() -> None:

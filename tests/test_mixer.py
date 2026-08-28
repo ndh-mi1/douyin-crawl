@@ -80,19 +80,25 @@ def test_mix_success_mocked(
     assert "-n" in cmd
 
 
+def _success_popen(cmd, **kwargs):
+    Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+    Path(cmd[-1]).write_bytes(b"mp4data")
+    proc = MagicMock()
+    proc.poll.return_value = 0
+    proc.returncode = 0
+    proc.communicate.return_value = ("", "")
+    return proc
+
+
 def test_render_mix_with_original_mocked(
     sample_video: Path, sample_ass: Path, sample_dub: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "out.mp4"
 
-    def fake_run(cmd, **kwargs):
-        assert kwargs.get("shell") is False
-        Path(cmd[-1]).write_bytes(b"mp4data")
-        return MagicMock(returncode=0, stderr="", stdout="")
-
     with (
         patch("core.renderer.require_ffmpeg", return_value="ffmpeg"),
-        patch("core.renderer.subprocess.run", side_effect=fake_run) as run_mock,
+        patch("core.renderer.subprocess.Popen", side_effect=_success_popen) as popen_mock,
+        patch("core.renderer.time.sleep"),
         patch("core.renderer.config.COVER_OLD_SUBS", False),
         patch("core.renderer.config.DUB_ORIGINAL_VOLUME", 0.15),
         patch("core.renderer.config.DUB_TTS_VOLUME", 1.0),
@@ -105,7 +111,7 @@ def test_render_mix_with_original_mocked(
             mix_with_original=True,
         )
 
-    cmd = run_mock.call_args.args[0]
+    cmd = popen_mock.call_args.args[0]
     assert "-filter_complex" in cmd
     fc = cmd[cmd.index("-filter_complex") + 1]
     assert "[vout]" in fc

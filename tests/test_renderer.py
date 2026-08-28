@@ -17,6 +17,33 @@ from core.renderer import (
 )
 
 
+def _success_popen(cmd, **kwargs):
+    Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+    Path(cmd[-1]).write_bytes(b"mp4data")
+    proc = MagicMock()
+    proc.poll.return_value = 0
+    proc.returncode = 0
+    proc.communicate.return_value = ("", "")
+    return proc
+
+
+def _fail_popen(cmd, **kwargs):
+    proc = MagicMock()
+    proc.poll.return_value = 1
+    proc.returncode = 1
+    proc.communicate.return_value = ("", "filter error")
+    return proc
+
+
+def _hang_popen(cmd, **kwargs):
+    proc = MagicMock()
+    proc.poll.return_value = None
+    proc.returncode = None
+    proc.kill = MagicMock()
+    proc.communicate.return_value = ("", "")
+    return proc
+
+
 @pytest.fixture
 def sample_video(tmp_path: Path) -> Path:
     path = tmp_path / "in.mp4"
@@ -64,11 +91,11 @@ def test_build_video_filters_cover_uses_boxblur_not_drawbox() -> None:
     assert "[vout]" in graph
 
 
-def test_build_video_filters_without_cover_uses_vf() -> None:
+def test_build_video_filters_cover_disabled_via_kwarg() -> None:
     fake = Path("D:/project/temp/file.ass")
     with patch.object(Path, "resolve", return_value=fake):
-        with patch("core.renderer.config.COVER_OLD_SUBS", False):
-            mode, value = build_video_filters(fake)
+        with patch("core.renderer.config.COVER_OLD_SUBS", True):
+            mode, value = build_video_filters(fake, cover_old_subs=False)
     assert mode == "-vf"
     assert value.startswith("ass=filename='")
 
@@ -112,19 +139,15 @@ def test_render_success_mocked_copies_audio(
 ) -> None:
     out = tmp_path / "job" / "out.mp4"
 
-    def fake_run(cmd, **_kwargs):
-        Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
-        Path(cmd[-1]).write_bytes(b"mp4data")
-        return MagicMock(returncode=0, stderr="", stdout="")
-
     with (
         patch("core.renderer.require_ffmpeg", return_value="ffmpeg"),
-        patch("core.renderer.subprocess.run", side_effect=fake_run) as run_mock,
+        patch("core.renderer.subprocess.Popen", side_effect=_success_popen) as popen_mock,
+        patch("core.renderer.time.sleep"),
     ):
         result = render_subtitle(sample_video, sample_ass, out)
 
     assert result == out.resolve()
-    cmd = run_mock.call_args.args[0]
+    cmd = popen_mock.call_args.args[0]
     assert cmd[0] == "ffmpeg"
     # With COVER_OLD_SUBS default True → filter_complex + boxblur
     if "-filter_complex" in cmd:
@@ -139,7 +162,7 @@ def test_render_success_mocked_copies_audio(
     assert "-c:v" in cmd and "libx264" in cmd
     assert "-crf" in cmd
     assert "-n" in cmd
-    assert run_mock.call_args.kwargs.get("shell") is False
+    assert popen_mock.call_args.kwargs.get("shell") is False
 
 
 def test_render_with_dub_audio_maps_second_input(
@@ -149,17 +172,14 @@ def test_render_with_dub_audio_maps_second_input(
     dub = tmp_path / "dub.wav"
     dub.write_bytes(b"RIFF")
 
-    def fake_run(cmd, **_kwargs):
-        Path(cmd[-1]).write_bytes(b"mp4data")
-        return MagicMock(returncode=0, stderr="", stdout="")
-
     with (
         patch("core.renderer.require_ffmpeg", return_value="ffmpeg"),
-        patch("core.renderer.subprocess.run", side_effect=fake_run) as run_mock,
+        patch("core.renderer.subprocess.Popen", side_effect=_success_popen) as popen_mock,
+        patch("core.renderer.time.sleep"),
     ):
         render_subtitle(sample_video, sample_ass, out, audio_path=dub)
 
-    cmd = run_mock.call_args.args[0]
+    cmd = popen_mock.call_args.args[0]
     assert cmd.count("-i") == 2
     assert "1:a:0" in cmd
     assert "aac" in cmd
@@ -169,10 +189,10 @@ def test_render_ffmpeg_failure(
     sample_video: Path, sample_ass: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "out.mp4"
-    fake = MagicMock(returncode=1, stderr="filter error", stdout="")
     with (
         patch("core.renderer.require_ffmpeg", return_value="ffmpeg"),
-        patch("core.renderer.subprocess.run", return_value=fake),
+        patch("core.renderer.subprocess.Popen", side_effect=_fail_popen),
+        patch("core.renderer.time.sleep"),
     ):
         with pytest.raises(RenderError, match="exit 1"):
             render_subtitle(sample_video, sample_ass, out)
@@ -184,10 +204,9 @@ def test_render_timeout(
     out = tmp_path / "out.mp4"
     with (
         patch("core.renderer.require_ffmpeg", return_value="ffmpeg"),
-        patch(
-            "core.renderer.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=1),
-        ),
+        patch("core.renderer.subprocess.Popen", side_effect=_hang_popen),
+        patch("core.renderer.time.monotonic", side_effect=[0.0, 0.0, 8000.0]),
+        patch("core.renderer.time.sleep"),
     ):
         with pytest.raises(RenderError, match="timed out"):
             render_subtitle(sample_video, sample_ass, out)

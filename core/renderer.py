@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import config
@@ -42,7 +44,11 @@ def ffmpeg_ass_filter(subtitle_path: Path) -> str:
     return f"ass=filename='{_escaped_ass_filename(subtitle_path)}'"
 
 
-def build_video_filters(subtitle_path: Path) -> tuple[str, str]:
+def build_video_filters(
+    subtitle_path: Path,
+    *,
+    cover_old_subs: bool | None = None,
+) -> tuple[str, str]:
     """
     Build FFmpeg video filter args.
 
@@ -54,7 +60,8 @@ def build_video_filters(subtitle_path: Path) -> tuple[str, str]:
     """
     ass = f"ass=filename='{_escaped_ass_filename(subtitle_path)}'"
 
-    if not config.COVER_OLD_SUBS:
+    use_cover = cover_old_subs if cover_old_subs is not None else config.COVER_OLD_SUBS
+    if not use_cover:
         return "-vf", ass
 
     ratio = max(0.05, min(0.45, float(config.COVER_BAR_HEIGHT_RATIO)))
@@ -77,9 +84,13 @@ def build_video_filters(subtitle_path: Path) -> tuple[str, str]:
     return "-filter_complex", graph
 
 
-def _video_graph_to_vout(subtitle_path: Path) -> str:
+def _video_graph_to_vout(
+    subtitle_path: Path,
+    *,
+    cover_old_subs: bool | None = None,
+) -> str:
     """Return a filter_complex fragment that ends with [vout]."""
-    mode, value = build_video_filters(subtitle_path)
+    mode, value = build_video_filters(subtitle_path, cover_old_subs=cover_old_subs)
     if mode == "-filter_complex":
         return value
     return f"[0:v]{value}[vout]"
@@ -98,6 +109,8 @@ def render_subtitle(
     audio_codec: str | None = None,
     crf: int | None = None,
     copy_audio: bool = True,
+    cover_old_subs: bool | None = None,
+    on_heartbeat: Callable[[], None] | None = None,
 ) -> Path:
     """
     Burn ASS subtitles into a video and write an H.264 MP4.
@@ -175,7 +188,7 @@ def render_subtitle(
         cmd.extend(["-i", str(dub.resolve())])
 
     if mix_with_original and dub is not None:
-        vgraph = _video_graph_to_vout(subtitle)
+        vgraph = _video_graph_to_vout(subtitle, cover_old_subs=cover_old_subs)
         agraph = build_dub_mix_filter(ovol, dvol)
         cmd.extend(
             [
@@ -200,7 +213,9 @@ def render_subtitle(
             ]
         )
     else:
-        filter_flag, filter_value = build_video_filters(subtitle)
+        filter_flag, filter_value = build_video_filters(
+            subtitle, cover_old_subs=cover_old_subs
+        )
         cmd.extend(
             [
                 filter_flag,
@@ -248,18 +263,28 @@ def render_subtitle(
     logger.info("FFmpeg render_subtitle: %s", _safe_cmd_for_log(cmd))
 
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            check=False,
-            timeout=7200,
             shell=False,
+        )
+        deadline = time.monotonic() + 7200
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                proc.kill()
+                proc.communicate()
+                raise RenderError("FFmpeg render timed out.")
+            if on_heartbeat:
+                on_heartbeat()
+            time.sleep(30)
+        stdout, stderr = proc.communicate()
+        result = subprocess.CompletedProcess(
+            cmd, proc.returncode or 0, stdout, stderr
         )
     except OSError as exc:
         raise RenderError(f"Unable to execute FFmpeg for render: {exc}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RenderError("FFmpeg render timed out.") from exc
 
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()

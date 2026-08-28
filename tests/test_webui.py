@@ -35,6 +35,61 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield test_client, jobs, out
 
 
+def _running_status(job_id: str, planned: Path) -> JobStatus:
+    status = JobStatus(job_id=job_id, status="running", stage="render", progress=95.0)
+    status.artifacts["planned_output"] = str(planned)
+    return status
+
+
+def test_startup_settles_jobs_left_running_by_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restart kills the worker thread; status.json would say "running" forever."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    import webui
+
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "output"
+    jobs.mkdir()
+    out.mkdir()
+    monkeypatch.setattr(config, "JOBS_DIR", jobs)
+    monkeypatch.setattr(webui.config, "JOBS_DIR", jobs)
+    monkeypatch.setattr(config, "OUTPUT_DIR", out)
+    monkeypatch.setattr(webui.config, "OUTPUT_DIR", out)
+
+    finished_out = out / "finished.mp4"
+    finished_out.write_bytes(b"fake mp4")
+    finished_dir = jobs / "job_finished"
+    finished_dir.mkdir()
+    write_status(
+        finished_dir / "status.json", _running_status("job_finished", finished_out)
+    )
+
+    broken_dir = jobs / "job_broken"
+    broken_dir.mkdir()
+    write_status(
+        broken_dir / "status.json",
+        _running_status("job_broken", out / "never_written.mp4"),
+    )
+
+    with patch.object(webui, "_is_playable", lambda path: path == finished_out):
+        with TestClient(webui.create_app()):
+            pass
+
+    from core.pipeline import read_status
+
+    finished = read_status(finished_dir / "status.json")
+    assert finished.status == "done"
+    assert finished.progress == 100.0
+    assert finished.output == str(finished_out)
+
+    broken = read_status(broken_dir / "status.json")
+    assert broken.status == "error"
+    assert "khởi động lại" in (broken.error or "")
+
+
 def test_health(client) -> None:
     test_client, *_ = client
     with patch(
@@ -48,6 +103,170 @@ def test_health(client) -> None:
     assert "keep_music_available" in data
     assert "douyin_cookies_ok" in data
     assert "recommended_audio_mode" in data
+
+
+def test_feed_api_reports_each_channel(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+
+    test_client, *_ = client
+    urls = ["https://www.douyin.com/user/AAA", "https://www.douyin.com/user/BBB"]
+    for url in urls:
+        added = test_client.post("/api/channels", json={"url": url, "daily_limit": 3})
+        assert added.status_code == 200
+
+    data = test_client.get("/api/feed").json()
+    assert data["config"]["channel_urls"] == urls
+    assert [c["url"] for c in data["channels"]] == urls
+    assert all(c["daily_limit"] == 3 for c in data["channels"])
+
+
+def test_legacy_feed_config_never_deletes_channels(client, tmp_path, monkeypatch) -> None:
+    """A stale browser tab posting its own list once wiped the real channels."""
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    test_client, *_ = client
+
+    for url in ("https://www.douyin.com/user/AAA", "https://www.douyin.com/user/BBB"):
+        assert test_client.post("/api/channels", json={"url": url}).status_code == 200
+
+    stale = test_client.post(
+        "/api/feed/config",
+        json={"channel_urls": ["https://www.douyin.com/user/OLD"], "daily_limit": 3},
+    )
+    assert stale.status_code == 200
+
+    urls = {c["url"] for c in test_client.get("/api/channels").json()["channels"]}
+    assert urls == {
+        "https://www.douyin.com/user/AAA",
+        "https://www.douyin.com/user/BBB",
+    }, "a stale tab must neither delete channels nor resurrect old ones"
+
+
+def test_legacy_feed_config_updates_known_channel(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    test_client, *_ = client
+
+    url = "https://www.douyin.com/user/AAA"
+    test_client.post("/api/channels", json={"url": url, "daily_limit": 2})
+    test_client.post("/api/feed/config", json={"channel_urls": [url], "daily_limit": 5})
+
+    channels = test_client.get("/api/channels").json()["channels"]
+    assert len(channels) == 1
+    assert channels[0]["daily_limit"] == 5
+
+
+def test_channel_crud_api(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    test_client, *_ = client
+
+    created = test_client.post(
+        "/api/channels",
+        json={"url": "https://www.douyin.com/user/AAA", "name": "Kênh A", "daily_limit": 2},
+    )
+    assert created.status_code == 200, created.text
+    channel_id = created.json()["id"]
+
+    listing = test_client.get("/api/channels").json()
+    assert [c["label"] for c in listing["channels"]] == ["Kênh A"]
+    assert listing["channels"][0]["daily_limit"] == 2
+    assert listing["max_channels"] == config.FEED_MAX_CHANNELS
+
+    edited = test_client.post(
+        f"/api/channels/{channel_id}", json={"name": "Kênh mới", "quality_preset": "fast"}
+    )
+    assert edited.status_code == 200
+    detail = test_client.get(f"/api/channels/{channel_id}").json()
+    assert detail["label"] == "Kênh mới"
+    assert detail["quality_preset"] == "fast"
+    assert detail["videos"] == []
+
+    assert test_client.delete(f"/api/channels/{channel_id}").status_code == 200
+    assert test_client.get("/api/channels").json()["channels"] == []
+    assert test_client.get(f"/api/channels/{channel_id}").status_code == 404
+
+
+def test_add_channel_refuses_beyond_the_cap(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    monkeypatch.setattr(config, "FEED_MAX_CHANNELS", 2)
+    test_client, *_ = client
+
+    for i in range(2):
+        assert test_client.post(
+            "/api/channels", json={"url": f"https://www.douyin.com/user/{i}"}
+        ).status_code == 200
+
+    refused = test_client.post(
+        "/api/channels", json={"url": "https://www.douyin.com/user/extra"}
+    )
+    assert refused.status_code == 400
+    assert "Tối đa" in refused.json()["detail"]
+
+
+def test_library_filters_by_channel(client, tmp_path, monkeypatch) -> None:
+    test_client, jobs, out = client
+
+    def make_job(job_id: str, channel_id: str | None) -> None:
+        job_dir = jobs / job_id
+        job_dir.mkdir()
+        output = out / f"{job_id}.mp4"
+        output.write_bytes(b"MP4")
+        arts = {"douyin_title": job_id}
+        if channel_id:
+            arts["feed_channel_id"] = channel_id
+        write_status(
+            job_dir / "status.json",
+            JobStatus(
+                job_id=job_id,
+                status="done",
+                stage="done",
+                progress=100.0,
+                output=str(output),
+                artifacts=arts,
+            ),
+        )
+
+    make_job("job_a", "chan-a")
+    make_job("job_b", "chan-b")
+    make_job("job_manual", None)
+
+    everything = test_client.get("/api/library").json()["items"]
+    assert {x["job_id"] for x in everything} == {"job_a", "job_b", "job_manual"}
+
+    only_a = test_client.get("/api/library?channel_id=chan-a").json()["items"]
+    assert [x["job_id"] for x in only_a] == ["job_a"]
+
+    # The single-link page must not mix a channel's output into its list.
+    loose = test_client.get("/api/library?channel_id=none").json()["items"]
+    assert [x["job_id"] for x in loose] == ["job_manual"]
+
+
+def test_feed_config_caps_channel_count(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    monkeypatch.setattr(config, "FEED_MAX_CHANNELS", 5)
+
+    test_client, *_ = client
+    for i in range(9):
+        test_client.post("/api/channels", json={"url": f"https://www.douyin.com/user/{i}"})
+
+    data = test_client.get("/api/feed").json()
+    assert len(data["config"]["channel_urls"]) == 5
 
 
 def test_glossary_api(client, tmp_path, monkeypatch) -> None:
@@ -71,22 +290,27 @@ def test_index_html(client) -> None:
     res = test_client.get("/")
     assert res.status_code == 200
     body = res.text.lower()
-    assert "dịch video" in body or "vi.dub" in body or "vi dub" in body or "pc.setup" in body or "pc setup" in body
+    assert "douyin-crawl" in body
     assert "lồng tiếng" in body
     assert "bắt đầu dịch" in body
-    assert 'value="medium" selected' in res.text
+    assert 'value="medium" selected' in res.text or "value='medium' selected" in res.text
     assert "progress-bar" in body
     assert "btncontinue" in body
     assert "preview" in body
     assert "douyinurl" in body
     assert 'id="library"' in res.text
-    assert "videos-shell" in body or "videosshell" in body.replace("-", "")
+    assert "work-three-col" in body or "workthreecol" in body.replace("-", "")
+    assert "tools-feed" in body
+    assert "livebadge" in body.replace("-", "")
+    # Landing page is the channel menu; channel pages live under #/kenh/<id>.
+    assert 'id="channelgrid"' in body
+    assert 'id="btnaddchannel"' in body
+    assert "#/kenh" in body
     assert "#577590" in res.text
     assert "be+vietnam+pro" in body
     assert "preset" in body
     assert "health-bar" in body
     assert "id=\"workspacenav\"" in body.replace("-", "")
-    assert "page-feed" in body
     fav = test_client.get("/favicon.ico")
     assert fav.status_code == 200
 
@@ -293,6 +517,36 @@ def test_library_marks_stale_running_job(client) -> None:
     stale = next(it for it in res.json()["items"] if it["job_id"] == job_id)
     assert stale["stale"] is True
     assert stale["running"] is False
+
+
+def test_get_job_live_fields(client) -> None:
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    test_client, jobs, _ = client
+    job_id = "livejob1"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    (root / "clip.mp4").write_bytes(b"mp4")
+    old = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
+    status = JobStatus(
+        job_id=job_id,
+        status="running",
+        stage="transcribe",
+        progress=28.0,
+        input=str(root / "clip.mp4"),
+        updated_at=old,
+    )
+    (root / "status.json").write_text(
+        json.dumps(status.to_dict(), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    res = test_client.get(f"/api/jobs/{job_id}")
+    data = res.json()
+    assert data["live_state"] == "stale"
+    assert data["stale"] is True
+    assert data["seconds_since_update"] >= 300
+    assert data.get("source_url")
 
 
 def test_douyin_ingest_share_paste_mocked(client, tmp_path: Path) -> None:

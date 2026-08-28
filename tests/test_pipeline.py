@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -80,7 +80,7 @@ def test_run_pipeline_mocked_success(tmp_path: Path) -> None:
     def fake_validate(path, check_ffmpeg=True):
         return Path(path).resolve()
 
-    def fake_extract(src, dest):
+    def fake_extract(src, dest, **_kw):
         Path(dest).write_bytes(b"RIFF")
         return Path(dest).resolve()
 
@@ -131,6 +131,51 @@ def test_run_pipeline_mocked_success(tmp_path: Path) -> None:
     assert (jobs / "testjob" / "transcript.json").is_file()
 
 
+def test_music_only_clip_ships_the_source_video(tmp_path: Path) -> None:
+    """No real speech: publish the clip, do not invent subtitles or a dub."""
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"SOURCE-MP4")
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "out" / "final.mp4"
+
+    def fake_extract(src, dest, **_kw):
+        Path(dest).write_bytes(b"RIFF")
+        return Path(dest).resolve()
+
+    translated = MagicMock()
+    subs = MagicMock()
+    render = MagicMock()
+
+    with (
+        patch("core.pipeline.validate_video_input", side_effect=lambda p, **k: Path(p).resolve()),
+        patch("core.pipeline.require_ffmpeg", return_value="ffmpeg"),
+        patch("core.pipeline.extract_audio", side_effect=fake_extract),
+        # Whisper only produced subtitle-credit filler over the music.
+        patch(
+            "core.pipeline.transcribe_audio",
+            return_value=[TranscriptSegment(0.0, 2.0, "中文字幕小组")],
+        ),
+        patch("core.pipeline.translate_segments", translated),
+        patch("core.pipeline.generate_subtitles", subs),
+        patch("core.pipeline.render_subtitle", render),
+        patch("core.pipeline.config.OUTPUT_DIR", tmp_path / "output"),
+        patch("core.pipeline.config.JOBS_DIR", jobs),
+    ):
+        result = run_pipeline(
+            video, output_path=out, job_id="silentjob", jobs_dir=jobs, dub=True
+        )
+
+    translated.assert_not_called()
+    subs.assert_not_called()
+    render.assert_not_called()
+    assert result.output.read_bytes() == b"SOURCE-MP4"
+    assert result.segments == []
+    assert result.ass is None
+    status = read_status(result.status_path)
+    assert status.status == "done"
+    assert status.artifacts.get("no_speech") == "true"
+
+
 def test_run_pipeline_records_error(tmp_path: Path) -> None:
     video = tmp_path / "sample.mp4"
     video.write_bytes(b"fake")
@@ -176,7 +221,7 @@ def test_run_pipeline_pause_and_continue(tmp_path: Path) -> None:
     def fake_validate(path, check_ffmpeg=True):
         return Path(path).resolve()
 
-    def fake_extract(src, dest):
+    def fake_extract(src, dest, **_kw):
         Path(dest).write_bytes(b"RIFF")
         return Path(dest).resolve()
 
@@ -267,7 +312,7 @@ def test_keep_music_falls_back_to_duck_when_demucs_fails(tmp_path: Path) -> None
     def fake_validate(path, check_ffmpeg=True):
         return Path(path).resolve()
 
-    def fake_extract(src, dest):
+    def fake_extract(src, dest, **_kw):
         Path(dest).write_bytes(b"RIFF")
         return Path(dest).resolve()
 
@@ -324,3 +369,80 @@ def test_keep_music_falls_back_to_duck_when_demucs_fails(tmp_path: Path) -> None
     status = read_status(result.status_path)
     assert status.status == "done"
     assert status.artifacts.get("demucs_fallback") == "duck"
+
+
+def test_demucs_gets_full_bandwidth_audio_not_the_asr_track(tmp_path: Path) -> None:
+    """Separating the 16 kHz ASR track leaves a muffled, buzzy music bed."""
+    from core.tts import DubTrackResult
+
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"fake")
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "out" / "final.mp4"
+    translated = [TranscriptSegment(0.0, 1.0, "你好", translation="xin chào")]
+    extract_calls: list[tuple[str, int | None, int | None]] = []
+    separated_from: list[str] = []
+
+    def fake_extract(src, dest, *, sample_rate=None, channels=None):
+        Path(dest).write_bytes(b"RIFF")
+        extract_calls.append((Path(dest).name, sample_rate, channels))
+        return Path(dest).resolve()
+
+    def fake_separate(source, destination, **kwargs):
+        separated_from.append(Path(source).name)
+        Path(destination).write_bytes(b"RIFF")
+        return Path(destination).resolve()
+
+    def fake_mix(bed, dub_path, dest, **kwargs):
+        Path(dest).write_bytes(b"RIFF")
+        return Path(dest).resolve()
+
+    def fake_dub(segs, dest, **kwargs):
+        Path(dest).write_bytes(b"RIFF")
+        return DubTrackResult(path=Path(dest).resolve(), timed_segments=list(segs))
+
+    def fake_subs(segs, ass, srt):
+        Path(ass).write_text("ASS", encoding="utf-8")
+        Path(srt).write_text("SRT", encoding="utf-8")
+        return Path(ass).resolve(), Path(srt).resolve()
+
+    def fake_render(video_path, ass, output, **kwargs):
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"mp4")
+        return Path(output).resolve()
+
+    with (
+        patch(
+            "core.pipeline.validate_video_input",
+            side_effect=lambda p, check_ffmpeg=True: Path(p).resolve(),
+        ),
+        patch("core.pipeline.require_ffmpeg", return_value="ffmpeg"),
+        patch("core.pipeline.extract_audio", side_effect=fake_extract),
+        patch(
+            "core.pipeline.transcribe_audio",
+            side_effect=lambda a, **k: [TranscriptSegment(0.0, 1.0, "你好")],
+        ),
+        patch(
+            "core.pipeline.translate_segments", side_effect=lambda s, **k: translated
+        ),
+        patch("core.pipeline.generate_subtitles", side_effect=fake_subs),
+        patch("core.pipeline.render_subtitle", side_effect=fake_render),
+        patch("core.pipeline.build_dub_track", side_effect=fake_dub),
+        patch("core.pipeline.separate_instrumental", side_effect=fake_separate),
+        patch("core.pipeline.mix_dub_audio", side_effect=fake_mix),
+        patch("core.pipeline.config.OUTPUT_DIR", tmp_path / "output"),
+        patch("core.pipeline.config.JOBS_DIR", jobs),
+    ):
+        run_pipeline(
+            video,
+            dub=True,
+            keep_music=True,
+            output_path=out,
+            job_id="hqbed",
+            jobs_dir=jobs,
+            pause_for_review=False,
+        )
+
+    assert separated_from == ["audio_hq.wav"]
+    hq = [c for c in extract_calls if c[0] == "audio_hq.wav"]
+    assert hq and hq[0][1] == 44100 and hq[0][2] == 2

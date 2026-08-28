@@ -24,7 +24,7 @@ def gemini_polish_enabled() -> bool:
 
 
 def _api_url() -> str:
-    model = (config.GEMINI_MODEL or "gemini-2.0-flash").strip()
+    model = (config.GEMINI_MODEL or "gemini-3.6-flash").strip()
     key = (config.GEMINI_API_KEY or "").strip()
     return (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -83,15 +83,39 @@ def _call_gemini(prompt: str) -> str:
     return "\n".join(texts).strip()
 
 
-def _build_prompt(pairs: list[tuple[str, str]]) -> str:
+def budget_chars(duration: float) -> int:
+    """
+    Longest Vietnamese line that still fits a cue when spoken.
+
+    Edge neural voices read roughly ``TTS_VI_CHARS_PER_SEC`` characters per
+    second. A translation longer than this budget cannot be squeezed into its
+    slot without chipmunk speed-up, so the dub drifts later and later behind
+    the original speech.
+    """
+    per_sec = float(getattr(config, "TTS_VI_CHARS_PER_SEC", 15.0) or 15.0)
+    return max(12, int(max(0.0, float(duration)) * per_sec))
+
+
+def _build_prompt(items: list[tuple[str, str, float]]) -> str:
     lines = json.dumps(
-        [{"zh": zh, "vi": vi} for zh, vi in pairs],
+        [
+            {
+                "zh": zh,
+                "vi": vi,
+                "giay": round(float(dur), 2),
+                "toi_da_ky_tu": budget_chars(dur),
+            }
+            for zh, vi, dur in items
+        ],
         ensure_ascii=False,
     )
     return (
         "Bạn là biên tập phụ đề/lồng tiếng Việt cho phim ngắn Trung Quốc.\n"
         "Với mỗi câu, sửa bản dịch Việt cho tự nhiên, dễ đọc khi lồng tiếng, "
-        "giữ đúng nghĩa và thời lượng ngắn gọn. Không để sót chữ Trung.\n"
+        "giữ đúng nghĩa. Không để sót chữ Trung.\n"
+        "QUAN TRỌNG: mỗi câu phải đọc vừa trong «giay» giây, nên độ dài KHÔNG "
+        "vượt «toi_da_ky_tu» ký tự. Nếu bản dịch dài hơn, hãy rút gọn: bỏ từ "
+        "đệm, bỏ chủ ngữ thừa, dùng từ ngắn hơn — giữ ý chính, đừng bịa thêm.\n"
         "Trả về CHỈ một JSON array các chuỗi tiếng Việt, cùng số phần tử, "
         "thứ tự giữ nguyên.\n\n"
         f"Input:\n{lines}"
@@ -137,7 +161,11 @@ def polish_segments_gemini(
     for start in range(0, len(segments), size):
         chunk = segments[start : start + size]
         pairs = [
-            (seg.text, seg.translation or seg.text or "")
+            (
+                seg.text,
+                seg.translation or seg.text or "",
+                max(0.0, float(seg.end) - float(seg.start)),
+            )
             for seg in chunk
         ]
         prompt = _build_prompt(pairs)

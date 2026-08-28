@@ -11,6 +11,42 @@ Format for new entries:
 
 ---
 
+## 2026-08-29 — Liệt kê video của kênh bằng trình duyệt thật (Playwright), không phải yt-dlp
+
+- **Decision:** `discovery.list_account_videos` gọi `strategies/browser.py`: Chromium (Playwright) mở trang kênh với **profile bền** (`temp/douyin_browser`) + cookies người dùng đã export, để **chính trang web** gọi API `aweme/post` của Douyin, rồi đọc JSON đó từ event `response`. yt-dlp hạ xuống làm dự phòng. Bật/tắt bằng `DOUYIN_LIST_STRATEGY` (`browser` mặc định | `ytdlp`).
+- **Reason:** yt-dlp 2026.08.19 **không còn extractor cho trang user Douyin** — mọi link `/user/<sec_uid>` đều trả `ERROR: Unsupported URL` rồi rơi về generic extractor. Gọi HTTP thuần (kể cả đủ cookies + header giống trình duyệt) chỉ nhận lại trang `验证码中间页`, vì Douyin ký request danh sách bằng `a_bogus` sinh trong JavaScript của trang. Chỉ trình duyệt thật mới tạo được chữ ký đó.
+- **Consequence:** Thêm phụ thuộc `playwright` + ~200 MB Chromium (`python -m playwright install chromium`). Đo thực tế trên kênh của người dùng: lần đầu cần cửa sổ hiện để tự xác minh (~2 phút), các lần sau chạy ngầm ~15 giây cho 39 video nhờ profile giữ session. Nếu Playwright chưa cài, thông báo lỗi chỉ đúng lệnh cần chạy. **Không dùng dịch vụ giải captcha** — gặp captcha thì mở cửa sổ để người dùng tự xác minh (`DOUYIN_BROWSER_LOGIN_WAIT_S`, mặc định 240 s).
+
+## 2026-08-29 — Mỗi kênh giữ cấu hình riêng; UI xoay quanh kênh
+
+- **Decision:** `ChannelConfig{url, name, daily_limit, audio_mode, quality_preset, gemini_polish, pause_for_review, enabled}`; `FeedConfig.channels` là danh sách các object đó. Định danh kênh = `channel_id_for(url)` (slug + 6 ký tự sha1), dùng cho route `#/kenh/<id>`, API `/api/channels/<id>`, và artifact `feed_channel_id` của job. Landing page là menu thẻ kênh; mỗi kênh có trang riêng; `#/dich-le` giữ đường dịch một link lẻ.
+- **Reason:** Người dùng muốn mở app ra là thấy danh sách kênh của mình, bấm vào kênh nào thì có video và công cụ của kênh đó để lấy file đăng Reels. Một bộ tuỳ chọn dùng chung không cho phép kênh A chạy Xịn lồng tiếng còn kênh B chạy Nhanh chỉ phụ đề.
+- **Consequence:** `FeedConfig.from_dict` đọc file cũ và biến tuỳ chọn toàn cục thành mặc định cho từng kênh, nên nâng cấp không đổi cách kênh đang chạy; `channel_urls`/`channel_url` còn lại dưới dạng property. Job tạo **trước** thay đổi này thiếu `feed_channel_id` nên không hiện trong trang kênh (vẫn còn trong `/api/library` không lọc và trong `output/`).
+
+## 2026-08-28 — Feed nhiều kênh (mặc định tối đa 5), mỗi kênh một con trỏ
+
+- **Decision:** `FeedConfig.channel_urls` thay cho `channel_url`; `FeedState.channels` là map `url → {catalog, cursor, last_error}`. `FEED_MAX_CHANNELS=5`, `FEED_DAILY_LIMIT=3` **mỗi kênh mỗi ngày**. Feed chạy tuần tự từng kênh, lỗi một kênh không chặn kênh còn lại. Feed dùng preset **Xịn** (`model=medium`, beam 5, Gemini, Edge rate của Xịn) qua tham số `artifacts` mới của `run_pipeline`, để output feed giống hệt chạy tay.
+- **Reason:** Người dùng muốn thử 5 kênh trước, mở rộng sau, và xác nhận "bản Xịn vẫn ok nhất". Con trỏ dùng chung sẽ khiến kênh này nhảy cóc video của kênh kia.
+- **Consequence:** File `feed_state.json` cũ (catalog/cursor phẳng) **không được migrate** — cố ý. Cursor chỉ là tối ưu quét; `was_ingested` mới là thứ chặn tải trùng, nên mất cursor chỉ tốn một lần quét lại. `FeedConfig.channel_url` giữ lại dưới dạng property (kênh đầu) để đọc file cấu hình cũ. 5 kênh × 3 clip ≈ 2,5 giờ máy/ngày theo số đo hiện tại.
+
+## 2026-08-28 — Không nhồi ngữ cảnh câu trước vào MT thuần
+
+- **Decision:** Bỏ `with_prev_context` trong `core/translator.py`. Mỗi cue gửi đi một mình.
+- **Reason:** Google/MyMemory là máy dịch, không phải LLM — chúng dịch **mọi thứ** nhận được, kể cả dòng ngữ cảnh `上文：…`. Kết quả trả về là "Ảnh trên: <câu trước> (<câu trước nữa>)", nên mỗi phụ đề hiển thị nội dung của câu liền trước và lệch nguyên một nhịp. Người dùng thấy ở bản preset Nhanh: "sub như cứt, bị lặp lại". Preset Xịn trông ổn chỉ vì Gemini viết lại toàn bộ và che mất lỗi.
+- **Consequence:** Chất lượng MT thô tăng rõ; quan trọng hơn là output không còn phụ thuộc Gemini để đọc được — cần thiết khi chạy nhiều clip/ngày và có thể chạm trần free tier. Muốn dịch có ngữ cảnh thật thì phải làm ở tầng LLM (Gemini), không phải ở tầng MT.
+
+## 2026-08-28 — Dub-over-original becomes the default; Demucs keep-music is opt-in
+
+- **Decision:** Default dub mode is **`duck`** (Vietnamese TTS over the original audio held at `DUB_ORIGINAL_VOLUME=0.22`, sidechain-ducked while speech plays). Demucs keep-music moves to an advanced option. All presets (Nhanh/Chuẩn/Xịn) use `duck`; `_parse_audio_mode` and the API default to `duck`; UI `LS_PRESET` bumped to `v4`.
+- **Reason:** User verdict "tiếng rè rè nghe kinh". Root cause: Demucs was fed `audio.wav`, the **16 kHz mono ASR track**, while the source was 44.1 kHz stereo — the bed lost everything above 8 kHz. Even with that fixed, separation costs ~20 min per 7-min clip on CPU. User: "không cần lọc hoàn toàn tiếng cũ nữa, chỉ cần lồng tiếng, nhưng phải chuẩn."
+- **Consequence:** ~20 min saved per clip and no separation artifacts. `keep_music` now separates `audio_hq.wav` (44.1 kHz stereo, `MUSIC_SEPARATION_*`) when chosen, but that path is **not listen-verified**. Bed/dub balance chosen by A/B/C listening test: bed 0.22, dub 1.12.
+
+## 2026-08-28 — CUDA must pass a real decode probe before ASR uses it
+
+- **Decision:** `auto` device picks GPU only after `core/cuda_probe.py` runs a throwaway `tiny` decode on CUDA in a child process (90 s timeout) and caches the verdict per ctranslate2 version in `temp/cuda_probe.json`.
+- **Reason:** `ctranslate2.get_cuda_device_count()` reported a device, the model loaded on CUDA, then the decode hung with 0% CPU for 17 minutes. Real cause: missing `cublas64_12.dll`.
+- **Consequence:** A broken CUDA install costs one 90 s probe instead of a dead job. Delete `temp/cuda_probe.json` after installing the CUDA/cuBLAS 12 runtime to re-probe.
+
 ## 2026-08-27 — Audio mix polish (sidechain duck + AAC)
 
 - **Decision:** Shared `core/audio_mix.build_dub_mix_filter`: high-pass bed, compress TTS, **sidechain duck** music under speech, loudnorm **-16 LUFS**, AAC **192k / 48 kHz** on render.

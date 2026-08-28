@@ -71,6 +71,94 @@ def test_resolve_user_url() -> None:
     assert target.account.sec_uid is not None
 
 
+def test_resolve_user_url_drops_app_query() -> None:
+    """A profile link copied from the app carries ?vid=… that opens one video."""
+    target = resolve_douyin_url(
+        "https://www.douyin.com/user/MS4wLjABAAAA_example_sec_uid_value"
+        "?from_tab_name=main&vid=7677561731266269609"
+    )
+    assert target.kind == "account"
+    assert target.raw_url == (
+        "https://www.douyin.com/user/MS4wLjABAAAA_example_sec_uid_value"
+    )
+
+
+def test_browser_listing_reads_the_pages_own_json() -> None:
+    from core.douyin_source.strategies.browser import _metas_from_payload
+
+    metas = _metas_from_payload(
+        {
+            "aweme_list": [
+                {
+                    "aweme_id": "7677561731266269609",
+                    "desc": "clip một",
+                    "video": {"duration": 30719},
+                },
+                {"aweme_id": "", "desc": "bỏ qua vì thiếu id"},
+                {"aweme_id": "7676444868591319977", "desc": "clip hai"},
+            ]
+        }
+    )
+    assert [m.video_id for m in metas] == [
+        "7677561731266269609",
+        "7676444868591319977",
+    ]
+    assert metas[0].duration_s == pytest.approx(30.719)
+    assert metas[0].webpage_url == "https://www.douyin.com/video/7677561731266269609"
+    assert metas[1].duration_s is None
+
+
+def test_account_listing_uses_browser_then_falls_back(monkeypatch) -> None:
+    """yt-dlp has no user-page extractor, so the browser strategy leads."""
+    import config as cfg
+    from core.douyin_source import discovery
+
+    monkeypatch.setattr(cfg, "DOUYIN_LIST_STRATEGY", "browser")
+    calls: list[str] = []
+
+    def fake_browser(url, *, limit):
+        calls.append("browser")
+        return [DouyinVideoMeta(video_id="1", webpage_url=url)]
+
+    monkeypatch.setattr(
+        "core.douyin_source.strategies.browser.list_channel_videos", fake_browser
+    )
+    assert discovery.list_account_videos("https://x/user/a", limit=5)[0].video_id == "1"
+    assert calls == ["browser"]
+
+    def broken_browser(url, *, limit):
+        raise DouyinSourceError("captcha")
+
+    monkeypatch.setattr(
+        "core.douyin_source.strategies.browser.list_channel_videos", broken_browser
+    )
+    monkeypatch.setattr(
+        discovery,
+        "extract_flat_entries",
+        lambda url, *, limit: [DouyinVideoMeta(video_id="2", webpage_url=url)],
+    )
+    assert discovery.list_account_videos("https://x/user/a", limit=5)[0].video_id == "2"
+
+
+def test_browser_error_wins_when_both_strategies_fail(monkeypatch) -> None:
+    """The browser message is the actionable one; yt-dlp only says «Unsupported URL»."""
+    import config as cfg
+    from core.douyin_source import discovery
+
+    monkeypatch.setattr(cfg, "DOUYIN_LIST_STRATEGY", "browser")
+    monkeypatch.setattr(
+        "core.douyin_source.strategies.browser.list_channel_videos",
+        lambda url, *, limit: (_ for _ in ()).throw(DouyinSourceError("captcha")),
+    )
+    monkeypatch.setattr(
+        discovery,
+        "extract_flat_entries",
+        lambda url, *, limit: (_ for _ in ()).throw(DouyinSourceError("Unsupported URL")),
+    )
+    with pytest.raises(DouyinSourceError, match="captcha"):
+        discovery.list_account_videos("https://x/user/a", limit=5)
+
+
 def test_resolve_rejects_non_douyin() -> None:
     with pytest.raises(DouyinSourceError):
         resolve_douyin_url("https://www.youtube.com/watch?v=abc")

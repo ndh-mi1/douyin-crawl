@@ -2,9 +2,38 @@
 
 from __future__ import annotations
 
+import logging
+
+import config
 from core.douyin_source.strategies.ytdlp import extract_flat_entries
 from core.douyin_source.types import DouyinVideoMeta, ResolvedTarget
 from core.errors import DouyinSourceError
+
+logger = logging.getLogger(__name__)
+
+
+def list_account_videos(url: str, *, limit: int) -> list[DouyinVideoMeta]:
+    """
+    List a channel's newest videos, newest first.
+
+    Prefers the browser strategy: yt-dlp has no Douyin user-page extractor, so
+    it fails with "Unsupported URL" on every profile link. yt-dlp stays as a
+    fallback in case a future release adds one back.
+    """
+    limit = max(1, int(limit))
+    if config.DOUYIN_LIST_STRATEGY == "browser":
+        from core.douyin_source.strategies.browser import list_channel_videos
+
+        try:
+            return list_channel_videos(url, limit=limit)
+        except DouyinSourceError as exc:
+            logger.warning("Browser listing failed, trying yt-dlp: %s", exc)
+            try:
+                return extract_flat_entries(url, limit=limit)
+            except DouyinSourceError:
+                raise exc from None
+
+    return extract_flat_entries(url, limit=limit)
 
 
 def discover_videos(
@@ -38,7 +67,7 @@ def discover_videos(
         ]
 
     if target.kind == "account":
-        metas = extract_flat_entries(target.raw_url, limit=limit)
+        metas = list_account_videos(target.raw_url, limit=limit)
         if (order or "").strip().lower() in {"bottom_up", "bottom-up", "reverse"}:
             metas.reverse()
         return metas
@@ -54,14 +83,14 @@ def discover_account_catalog(
     """
     List account videos bottom-up (oldest in fetched window first).
 
-    Fetches up to ``limit`` newest entries via yt-dlp then reverses so processing
-    starts from the bottom of the profile upward.
+    Fetches up to ``limit`` newest entries then reverses so processing starts
+    from the bottom of the profile upward.
     """
     from core.douyin_source.resolver import resolve_douyin_url
 
     target = resolve_douyin_url(url)
     if target.kind != "account":
         raise DouyinSourceError("Catalog chỉ áp dụng link kênh/tài khoản Douyin.")
-    metas = extract_flat_entries(target.raw_url, limit=max(10, int(limit)))
+    metas = list_account_videos(target.raw_url, limit=max(10, int(limit)))
     metas.reverse()
     return metas

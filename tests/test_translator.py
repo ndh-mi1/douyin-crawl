@@ -65,7 +65,13 @@ def test_load_glossary_merges_user_file(tmp_path, monkeypatch) -> None:
     assert gloss.get("测试") == "thử nghiệm"
 
 
-def test_translate_segments_adds_context_for_cascade() -> None:
+def test_translate_segments_sends_only_the_cue_itself() -> None:
+    """Plain MT engines translate whatever they are given, prompts included.
+
+    Prefixing a cue with the previous line made Google return that previous line
+    back inside the translation ("Ảnh trên: …"), so every subtitle showed the
+    text of the one before it.
+    """
     from core.translator import CascadeTranslator, translate_segments
 
     calls: list[str] = []
@@ -73,16 +79,18 @@ def test_translate_segments_adds_context_for_cascade() -> None:
     class TrackFake(FakeTranslator):
         def translate(self, text: str) -> str:
             calls.append(text)
-            return "vi"
+            return f"vi::{text}"
 
     cascade = CascadeTranslator([TrackFake()])
     segments = [
         TranscriptSegment(0.0, 1.0, "你好"),
         TranscriptSegment(1.0, 2.0, "世界"),
     ]
-    translate_segments(segments, translator=cascade, chunk_chars=0)
+    out = translate_segments(segments, translator=cascade, chunk_chars=0)
+
     assert len(calls) >= 2
-    assert "上文" in calls[1]
+    assert all("上文" not in call for call in calls), calls
+    assert "你好" not in out[1].translation, "cue 2 leaked cue 1"
 
 
 def test_translate_segments_preserves_timing_and_source() -> None:

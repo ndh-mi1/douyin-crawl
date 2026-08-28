@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PC Setup VI — Douyin → Việt</title>
+  <title>douyin-crawl — Douyin → Việt</title>
   <link rel="icon" href="/favicon.ico" type="image/x-icon" />
   <link rel="apple-touch-icon" href="/assets/app_256.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -214,73 +214,110 @@
       letter-spacing: 0.02em;
     }
     .workspace-tabs a.active .tab-step { color: var(--peach-deep); }
-    .workspace-panel { display: none; }
-    .workspace-panel.active { display: block; }
-    .videos-shell {
+    .work-three-col {
       display: grid;
-      grid-template-columns: minmax(280px, 360px) 1fr;
+      grid-template-columns: minmax(260px, 300px) 1fr minmax(240px, 280px);
       gap: 16px;
       align-items: stretch;
       min-height: 520px;
     }
-    .videos-side {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      min-height: 0;
-    }
-    .videos-side-block {
+    .col-tools,
+    .col-run,
+    .col-list {
       background: var(--paper);
       border: 1px solid var(--line);
       border-radius: var(--radius);
-      padding: 14px;
       box-shadow: var(--shadow);
-    }
-    .videos-side-list {
-      flex: 1;
-      min-height: 220px;
+      padding: 14px;
+      min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
-    .side-title {
-      margin: 0;
-      font-size: 0.9rem;
+    .col-run-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+      min-height: 0;
+    }
+    .tools-panel.hidden { display: none; }
+    .tools-panel h2,
+    .tools-panel .side-title {
+      margin: 0 0 10px;
+      font-size: 0.95rem;
       font-weight: 700;
       color: var(--sea-deep);
     }
-    .side-list-head {
+    .tools-panel .field { margin-bottom: 10px; }
+    .tools-panel #go { margin-top: 8px; }
+    .live-badge {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .live-badge.running {
+      color: #1a6b4a;
+      background: #e8f5ef;
+      border-color: #b8dfc8;
+    }
+    .live-badge.stale {
+      color: #9a4b00;
+      background: #fff4e5;
+      border-color: #f0c78a;
+    }
+    .live-badge.error {
+      color: #9b1c1c;
+      background: #fdecec;
+      border-color: #f5c4c4;
+    }
+    .live-badge.review {
+      color: #1a4d8c;
+      background: #e8f2fc;
+      border-color: #b8d4f0;
+    }
+    .live-badge.done {
+      color: #1a6b4a;
+      background: #e8f5ef;
+      border-color: #b8dfc8;
+    }
+  #runSource,
+    .run-video {
+      width: 100%;
+      max-height: 200px;
+      border-radius: var(--radius-sm);
+      background: #1a2630;
+    }
+    .list-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
     }
-    .side-list-head .action {
+    .list-head h3 {
+      margin: 0;
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--sea-deep);
+    }
+    .list-head .action {
       padding: 6px 10px;
       font-size: 0.75rem;
     }
-    .side-form .field { margin-bottom: 10px; }
-    .side-form #go { margin-top: 8px; }
-    .videos-main {
-      background: var(--paper);
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      padding: 16px 18px;
-      min-height: 0;
-    }
-    .videos-main-inner {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      min-height: 100%;
+    .col-mobile-tabs { display: none; }
+    .feed-video-list.compact {
+      max-height: 240px;
+      margin-top: 8px;
     }
     .library-item.selected {
       border-color: var(--sea);
       background: var(--peach-soft);
       box-shadow: 0 0 0 1px var(--sea-soft);
     }
-    .videos-mobile-tabs { display: none; }
     .page { display: none; }
     .page.active { display: block; }
     .page-title {
@@ -288,14 +325,6 @@
       font-size: 1.125rem;
       font-weight: 700;
       color: var(--sea-deep);
-    }
-    .feed-layout {
-      display: grid;
-      gap: 16px;
-      grid-template-columns: 1fr;
-    }
-    @media (min-width: 880px) {
-      .feed-layout { grid-template-columns: 1.1fr 0.9fr; align-items: start; }
     }
     .feed-card {
       background: var(--paper);
@@ -325,6 +354,106 @@
       font-size: 0.85rem;
     }
     .feed-video-item:last-child { border-bottom: none; }
+    .home-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .home-title { margin: 0 0 4px; }
+    .add-channel-card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .channel-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .channel-card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 16px;
+      transition: border-color .15s, box-shadow .15s, transform .15s;
+    }
+    .channel-card:hover {
+      border-color: var(--sea);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+      transform: translateY(-1px);
+    }
+    .channel-card h3 { margin: 0 0 4px; font-size: 1.05rem; }
+    .channel-card .channel-url {
+      color: var(--muted);
+      font-size: 0.78rem;
+      word-break: break-all;
+      margin: 0 0 10px;
+    }
+    .channel-stats {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 0.85rem;
+    }
+    .channel-stats b { font-size: 1.15rem; display: block; }
+    .channel-card.disabled { opacity: 0.6; }
+    .back-link {
+      display: inline-block;
+      margin-bottom: 10px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    .back-link:hover { color: var(--ink); }
+    .btn-sm.danger-ghost {
+      background: none;
+      border: 1px solid var(--line);
+      color: var(--danger, #b3261e);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      cursor: pointer;
+      font-size: 0.82rem;
+    }
+    .video-card-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .feed-channel-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 8px;
+      max-height: 420px;
+      overflow: auto;
+    }
+    .feed-channel {
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .feed-channel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      padding: 8px 12px;
+      background: var(--peach-soft);
+      border-bottom: 1px solid var(--line);
+      font-size: 0.85rem;
+    }
+    .feed-channel .hint { margin: 6px 12px; }
+    .feed-channel .hint.bad { color: var(--danger, #b3261e); }
     .feed-video-item.ingested { opacity: 0.65; }
     .feed-video-item .idx {
       color: var(--muted);
@@ -873,6 +1002,13 @@
       margin-left: 4px;
       vertical-align: middle;
     }
+    .badge-run {
+      font-size: 0.65rem;
+      font-weight: 700;
+      color: #1a6b4a;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
 
     .mobile-tabs {
       display: none;
@@ -969,14 +1105,16 @@
     }
 
     @media (max-width: 960px) {
-      .videos-mobile-tabs { display: flex; }
+      .col-mobile-tabs { display: flex; }
       .app-shell-top { flex-direction: column; align-items: stretch; }
       .health-bar { justify-content: flex-start; max-width: none; }
-      .videos-shell { grid-template-columns: 1fr; min-height: 0; }
-      .videos-side { display: none; }
-      .videos-side.mobile-show { display: flex; }
-      .videos-main { display: none; }
-      .videos-main.mobile-show { display: block; }
+      .work-three-col { grid-template-columns: 1fr; min-height: 0; }
+      .col-tools,
+      .col-run,
+      .col-list { display: none; }
+      .col-tools.mobile-show,
+      .col-run.mobile-show,
+      .col-list.mobile-show { display: flex; }
       .grid2 { grid-template-columns: 1fr; }
       .review-actions { grid-template-columns: 1fr; }
       .library-list { max-height: 50vh; }
@@ -996,227 +1134,269 @@
         <div class="brand-mark">
           <div class="logo" aria-hidden="true"></div>
           <div>
-            <h1 class="wordmark">PC<em>.</em>Setup</h1>
-            <p class="tag">Ngách PC · Douyin Trung → Việt</p>
+            <h1 class="wordmark">douyin<em>-</em>crawl</h1>
+            <p class="tag">Douyin Trung → Việt</p>
           </div>
         </div>
         <div id="healthBar" class="health-bar" aria-live="polite">
           <span class="health-chip warn">Đang kiểm tra…</span>
         </div>
       </div>
-      <nav class="workspace-tabs" id="workspaceNav" aria-label="Menu PC Setup">
-        <a href="#/pc-setup/daily" data-workspace="daily">
-          <span class="tab-step">①</span> Tự động kênh
-        </a>
-        <a href="#/pc-setup/videos" data-workspace="videos">
-          <span class="tab-step">②</span> Dịch &amp; xem
-        </a>
+      <nav class="workspace-tabs" id="workspaceNav" aria-label="Menu douyin-crawl">
+        <a href="#/kenh" data-workspace="home">Kênh của tôi</a>
+        <a href="#/dich-le" data-workspace="manual">Dịch link lẻ</a>
       </nav>
     </header>
 
-    <div id="page-pc-setup" class="page active">
+    <div id="page-home" class="page">
+      <div class="home-head">
+        <div>
+          <h2 class="home-title">Kênh của tôi</h2>
+          <p class="hint" id="homeSubtitle">Chọn một kênh để xem video và lấy file đăng Reels.</p>
+        </div>
+        <button type="button" class="btn-lg primary" id="btnAddChannel">+ Thêm kênh</button>
+      </div>
 
-    <div id="page-feed" class="workspace-panel active" data-workspace="daily">
+      <form id="addChannelForm" class="add-channel-card" hidden>
+        <div class="field">
+          <label class="field-label" for="newChannelUrl">Link kênh Douyin</label>
+          <input id="newChannelUrl" type="text" placeholder="https://www.douyin.com/user/…" />
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="field-label" for="newChannelName">Tên gợi nhớ</label>
+            <input id="newChannelName" type="text" placeholder="VD: Garage ô tô" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="newChannelLimit">Clip mỗi ngày</label>
+            <input id="newChannelLimit" type="number" min="1" max="10" value="3" />
+          </div>
+        </div>
+        <div class="action-row">
+          <button type="submit" class="btn-lg primary">Thêm kênh</button>
+          <button type="button" class="btn-lg ghost" id="btnCancelAddChannel">Hủy</button>
+        </div>
+        <p id="addChannelStatus" class="hint"></p>
+      </form>
+
+      <div id="channelGrid" class="channel-grid">
+        <p class="hint">Đang tải…</p>
+      </div>
+    </div>
+
+    <div id="page-pc-setup" class="page active">
+      <a href="#/kenh" class="back-link" id="backToChannels" hidden>← Kênh của tôi</a>
       <div id="feedBanner" class="step-banner warn">Đang kiểm tra…</div>
-      <div class="feed-layout">
-        <div class="feed-card">
-          <h2>Cấu hình</h2>
-          <form id="feedForm">
-            <div class="field">
-              <label class="field-label" for="feedChannelUrl">Link kênh PC Setup (Douyin)</label>
-              <textarea id="feedChannelUrl" rows="2" placeholder="Kênh ngách PC setup …/user/…"></textarea>
-            </div>
-            <div class="grid2">
+
+      <div class="col-mobile-tabs" id="colMobileTabs" role="tablist" aria-label="Cột làm việc">
+        <button type="button" class="mobile-tab col-mobile-tab active" data-col="tools">Công cụ</button>
+        <button type="button" class="mobile-tab col-mobile-tab" data-col="run">Video &amp; tiến trình</button>
+        <button type="button" class="mobile-tab col-mobile-tab" data-col="list">Đã xuất</button>
+      </div>
+
+      <div id="ingestJobs" class="hidden" aria-live="polite"></div>
+
+      <div class="work-three-col" id="workThreeCol">
+        <div class="col-tools mobile-show" id="colTools">
+          <div id="tools-feed" class="tools-panel">
+            <h2>Cấu hình kênh</h2>
+            <form id="feedForm">
               <div class="field">
-                <label class="field-label" for="feedDailyLimit">Video mỗi ngày</label>
-                <input id="feedDailyLimit" type="number" min="1" max="10" value="4" />
+                <label class="field-label" for="feedChannelName">Tên kênh</label>
+                <input id="feedChannelName" type="text" placeholder="Tên gợi nhớ" />
+                <p class="hint" id="feedChannelUrlHint"></p>
+              </div>
+              <div class="grid2">
+                <div class="field">
+                  <label class="field-label" for="feedDailyLimit">Clip mỗi ngày</label>
+                  <input id="feedDailyLimit" type="number" min="1" max="10" value="3" />
+                  <p class="hint" id="feedLoadHint"></p>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="feedQualityPreset">Chất lượng</label>
+                  <select id="feedQualityPreset">
+                    <option value="quality">Xịn (mặc định)</option>
+                    <option value="standard">Chuẩn</option>
+                    <option value="fast">Nhanh</option>
+                  </select>
+                </div>
               </div>
               <div class="field">
                 <label class="field-label" for="feedAudioMode">Âm thanh</label>
                 <select id="feedAudioMode">
-                  <option value="keep_music">Lồng tiếng — giữ nhạc</option>
-                  <option value="duck">Duck — giọng rõ</option>
+                  <option value="duck">Lồng tiếng đè (mặc định)</option>
+                  <option value="keep_music">Tách nhạc — bỏ tiếng gốc</option>
                   <option value="subs">Chỉ phụ đề</option>
                 </select>
               </div>
-            </div>
-            <label class="check-row" for="feedEnabled">
-              <input type="checkbox" id="feedEnabled" checked />
-              <span><strong>Tự chạy mỗi ngày</strong><small>Khi Web UI đang mở.</small></span>
-            </label>
-            <button type="button" class="details-toggle" id="btnFeedAdvanced">▸ Tùy chọn thêm</button>
-            <div id="feedAdvanced" hidden>
-              <div class="field" id="feedGeminiKeyWrap">
-                <label class="field-label" for="feedGeminiKey">Gemini API key</label>
-                <input id="feedGeminiKey" type="password" placeholder="Tùy chọn — nếu chưa set env" autocomplete="off" />
-                <p id="feedGeminiKeyHint" class="hint">Đọc từ <code>GEMINI_API_KEY</code> hoặc <code>temp\local_secrets.env</code>.</p>
-              </div>
-              <label class="check-row" for="feedGemini">
-                <input type="checkbox" id="feedGemini" checked />
-                <span><strong>Gemini sửa bản dịch</strong></span>
+              <label class="check-row" for="feedEnabled">
+                <input type="checkbox" id="feedEnabled" checked />
+                <span><strong>Tự chạy mỗi ngày</strong><small>Khi Web UI đang mở.</small></span>
               </label>
-              <label class="check-row" for="feedPauseReview">
-                <input type="checkbox" id="feedPauseReview" />
-                <span><strong>Dừng để duyệt</strong><small>Tắt = tự xuất MP4.</small></span>
-              </label>
-              <div class="field">
-                <label class="field-label" for="feedCatalogLimit">Số video catalog</label>
-                <input id="feedCatalogLimit" type="number" min="10" max="200" value="100" />
-              </div>
-            </div>
-            <div class="action-row">
-              <button type="submit" class="btn-lg primary">Lưu</button>
-              <button type="button" class="btn-lg ghost" id="btnFeedRefreshCatalog">Làm mới danh sách</button>
-              <button type="button" class="btn-lg primary" id="btnFeedRun">Chạy hôm nay</button>
-            </div>
-          </form>
-          <p id="feedStatus" class="hint" style="margin-top:12px"></p>
-        </div>
-        <div class="feed-card">
-          <h2>Danh sách video</h2>
-          <p class="hint" style="margin:0 0 10px">Từ dưới lên — video cũ trước.</p>
-          <div id="feedVideoList" class="feed-video-list">
-            <p class="hint">Chưa có danh sách.</p>
-          </div>
-        </div>
-      </div>
-    </div><!-- workspace daily -->
-
-    <div id="page-videos" class="workspace-panel" data-workspace="videos">
-
-    <div class="videos-mobile-tabs" role="tablist" aria-label="Danh sách và xem">
-      <button type="button" class="mobile-tab videos-mobile-tab active" data-panel="side">Danh sách</button>
-      <button type="button" class="mobile-tab videos-mobile-tab" data-panel="main">Xem</button>
-    </div>
-
-    <div id="ingestJobs" class="hidden" aria-live="polite"></div>
-
-    <div class="videos-shell" id="videosShell">
-      <aside class="videos-side mobile-show" id="videosSidePanel">
-        <div class="videos-side-block">
-          <h3 class="side-title">Dịch mới</h3>
-          <form id="form" class="side-form">
-            <div class="field">
-              <label class="field-label" for="douyinUrl">Link Douyin</label>
-              <textarea id="douyinUrl" name="douyin_url" rows="2"
-                placeholder="Share hoặc link video…"></textarea>
-              <p id="detectedUrl" class="detected empty">Chưa phát hiện link.</p>
-            </div>
-            <div class="grid2">
-              <div class="field">
-                <label class="field-label" for="douyinLimit">Số video</label>
-                <input id="douyinLimit" name="douyin_limit" type="number" min="1" max="20" value="4" />
-              </div>
-              <div class="field">
-                <label class="check-row" for="douyinForce" style="margin-top:22px">
-                  <input type="checkbox" id="douyinForce" name="douyin_force" value="1" />
-                  <span><strong>Tải lại</strong></span>
+              <button type="button" class="details-toggle" id="btnFeedAdvanced">▸ Tùy chọn thêm</button>
+              <div id="feedAdvanced" hidden>
+                <div class="field" id="feedGeminiKeyWrap">
+                  <label class="field-label" for="feedGeminiKey">Gemini API key</label>
+                  <input id="feedGeminiKey" type="password" placeholder="Tùy chọn — nếu chưa set env" autocomplete="off" />
+                  <p id="feedGeminiKeyHint" class="hint">Đọc từ <code>GEMINI_API_KEY</code> hoặc <code>temp\local_secrets.env</code>.</p>
+                </div>
+                <label class="check-row" for="feedGemini">
+                  <input type="checkbox" id="feedGemini" checked />
+                  <span><strong>Gemini sửa bản dịch</strong></span>
                 </label>
-              </div>
-            </div>
-            <div class="field">
-              <label class="field-label" for="video">Hoặc file</label>
-              <input id="video" name="video" type="file" accept=".mp4,.mov,.mkv,.webm,video/*" />
-            </div>
-            <div class="field">
-              <span class="field-label">Chất lượng</span>
-              <div class="preset-row" id="presetRow" role="group" aria-label="Preset chất lượng">
-                <button type="button" class="preset" data-preset="fast">Nhanh</button>
-                <button type="button" class="preset active" data-preset="standard">Chuẩn</button>
-                <button type="button" class="preset" data-preset="quality">Xịn</button>
-                <button type="button" class="preset" data-preset="subs">Chỉ sub</button>
-              </div>
-              <p class="hint" id="presetHint">Chuẩn: ASR medium + lồng tiếng.</p>
-            </div>
-            <details class="advanced">
-              <summary>Tùy chọn thêm</summary>
-              <div class="field" style="margin-top:8px">
-                <label class="field-label" for="audioMode">Âm thanh</label>
-                <select id="audioMode" name="audio_mode">
-                  <option value="keep_music">Lồng tiếng — giữ nhạc</option>
-                  <option value="duck">Duck</option>
-                  <option value="subs">Chỉ phụ đề</option>
-                  <option value="replace">Thay toàn bộ</option>
-                </select>
-                <p class="hint" id="audioModeHint">Preset tự chọn chế độ phù hợp.</p>
-              </div>
-              <div class="grid2" style="margin-top:4px">
+                <label class="check-row" for="feedPauseReview">
+                  <input type="checkbox" id="feedPauseReview" />
+                  <span><strong>Dừng để duyệt</strong><small>Tắt = tự xuất MP4.</small></span>
+                </label>
                 <div class="field">
-                  <label class="field-label" for="model">Whisper</label>
-                  <select id="model" name="model">
-                    <option value="tiny">tiny</option>
-                    <option value="base">base</option>
+                  <label class="field-label" for="feedCatalogLimit">Số video catalog</label>
+                  <input id="feedCatalogLimit" type="number" min="10" max="200" value="100" />
+                </div>
+              </div>
+              <div class="action-row">
+                <button type="submit" class="btn-lg primary">Lưu</button>
+                <button type="button" class="btn-lg ghost" id="btnFeedRefreshCatalog">Làm mới danh sách</button>
+                <button type="button" class="btn-lg primary" id="btnFeedRun">Chạy kênh này</button>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn-sm danger-ghost" id="btnDeleteChannel">Xoá kênh</button>
+              </div>
+            </form>
+            <p id="feedStatus" class="hint" style="margin-top:8px"></p>
+            <h3 class="side-title">Hàng đợi Douyin</h3>
+            <p class="hint" style="margin:0">Từ dưới lên — video cũ trước.</p>
+            <div id="feedVideoList" class="feed-video-list compact">
+              <p class="hint">Chưa có danh sách.</p>
+            </div>
+          </div>
+
+          <div id="tools-videos" class="tools-panel hidden">
+            <h3 class="side-title">Dịch mới</h3>
+            <form id="form" class="side-form">
+              <div class="field">
+                <label class="field-label" for="douyinUrl">Link Douyin</label>
+                <textarea id="douyinUrl" name="douyin_url" rows="2"
+                  placeholder="Share hoặc link video…"></textarea>
+                <p id="detectedUrl" class="detected empty">Chưa phát hiện link.</p>
+              </div>
+              <div class="grid2">
+                <div class="field">
+                  <label class="field-label" for="douyinLimit">Tải mấy clip?</label>
+                  <input id="douyinLimit" name="douyin_limit" type="number" min="1" max="20" value="1" />
+                  <p class="hint">Link 1 video → để <strong>1</strong>. Link kênh → số clip muốn tải (tối đa 20).</p>
+                </div>
+                <div class="field">
+                  <label class="check-row" for="douyinForce" style="margin-top:8px">
+                    <input type="checkbox" id="douyinForce" name="douyin_force" value="1" />
+                    <span><strong>Tải lại</strong><small>Bỏ qua «đã tải trước đó».</small></span>
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="video">Hoặc file</label>
+                <input id="video" name="video" type="file" accept=".mp4,.mov,.mkv,.webm,video/*" />
+              </div>
+              <div class="field">
+                <span class="field-label">Chất lượng</span>
+                <div class="preset-row" id="presetRow" role="group" aria-label="Preset chất lượng">
+                  <button type="button" class="preset" data-preset="fast">Nhanh</button>
+                  <button type="button" class="preset" data-preset="standard">Chuẩn</button>
+                  <button type="button" class="preset active" data-preset="quality">Xịn</button>
+                  <button type="button" class="preset" data-preset="subs">Chỉ sub</button>
+                </div>
+                <p class="hint" id="presetHint">Xịn (mặc định): ASR medium + Gemini + lồng tiếng đè.</p>
+              </div>
+              <details class="advanced">
+                <summary>Tùy chọn thêm</summary>
+                <div class="field" style="margin-top:8px">
+                  <label class="field-label" for="audioMode">Âm thanh</label>
+                  <select id="audioMode" name="audio_mode">
+                    <option value="duck" selected>Lồng tiếng đè (mặc định)</option>
+                    <option value="keep_music">Tách nhạc — bỏ tiếng gốc</option>
+                    <option value="subs">Chỉ phụ đề</option>
+                    <option value="replace">Thay toàn bộ</option>
+                  </select>
+                  <p class="hint" id="audioModeHint">Preset tự chọn chế độ phù hợp.</p>
+                </div>
+                <div class="grid2" style="margin-top:4px">
+                  <div class="field">
+                    <label class="field-label" for="model">Whisper</label>
+                    <select id="model" name="model">
+                      <option value="tiny">tiny</option>
+                      <option value="base">base</option>
                     <option value="small">small</option>
                     <option value="medium" selected>medium</option>
-                  </select>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="device">Thiết bị</label>
+                    <select id="device" name="device">
+                      <option value="auto" selected>Tự động</option>
+                      <option value="cpu">CPU</option>
+                      <option value="cuda">CUDA</option>
+                    </select>
+                  </div>
                 </div>
-                <div class="field">
-                  <label class="field-label" for="device">Thiết bị</label>
-                  <select id="device" name="device">
-                    <option value="auto" selected>Tự động</option>
-                    <option value="cpu">CPU</option>
-                    <option value="cuda">CUDA</option>
-                  </select>
+                <p class="hint">Cookies: <code>temp\douyin_cookies.txt</code></p>
+              </details>
+              <details class="advanced">
+                <summary>Từ điển dịch</summary>
+                <textarea id="glossaryJson" rows="2" placeholder='{"陆总":"Tổng Lục"}'></textarea>
+                <button type="button" class="action ghost" id="btnSaveGlossary" style="margin-top:6px">Lưu từ điển</button>
+              </details>
+              <button id="go" type="submit">Bắt đầu dịch</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="col-run mobile-show" id="colRun" aria-live="polite">
+          <div class="col-run-inner">
+            <div id="liveBadge" class="live-badge idle">● Sẵn sàng</div>
+            <video id="runSource" class="run-video" controls playsinline hidden></video>
+            <div id="stageTimeline" class="stage-timeline" aria-hidden="true"></div>
+            <div class="progress-wrap" aria-hidden="true">
+              <div id="bar" class="progress-bar"></div>
+            </div>
+            <p id="status">Chọn video trong «Đã xuất» hoặc bắt đầu job mới.</p>
+
+            <div id="review">
+              <div class="review-sticky">
+                <span class="field-label">Sửa phụ đề Việt (tùy chọn)</span>
+                <p class="hint" style="margin:4px 0 8px">Pipeline dừng sau bước dịch. Sửa text nếu cần, rồi bấm <strong>Tạo MP4</strong>.</p>
+                <video id="reviewSource" controls playsinline hidden></video>
+                <div class="review-toolbar">
+                  <input id="cueFilter" type="search" placeholder="Lọc dòng phụ đề…" />
+                </div>
+                <div class="review-actions">
+                  <button type="button" class="action" id="btnContinue">Tạo MP4 (dùng bản đã sửa)</button>
+                  <button type="button" class="action ghost" id="btnSkip">Tạo MP4 (bản dịch gốc)</button>
                 </div>
               </div>
-              <p class="hint">Cookies: <code>temp\douyin_cookies.txt</code></p>
-            </details>
-            <details class="advanced">
-              <summary>Từ điển dịch</summary>
-              <textarea id="glossaryJson" rows="2" placeholder='{"陆总":"Tổng Lục"}'></textarea>
-              <button type="button" class="action ghost" id="btnSaveGlossary" style="margin-top:6px">Lưu từ điển</button>
-            </details>
-            <button id="go" type="submit">Bắt đầu dịch</button>
-          </form>
+              <div id="cues" class="cue-list"></div>
+            </div>
+
+            <div id="result">
+              <div class="result-box">
+                <p id="resultMeta" class="hint"></p>
+                <video id="preview" controls playsinline preload="metadata"></video>
+                <p id="previewErr" class="preview-err" hidden></p>
+                <div id="link" class="result-actions"></div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="videos-side-block videos-side-list">
-          <div class="side-list-head">
-            <h3 class="side-title">Video đã xuất</h3>
+
+        <div class="col-list" id="colList">
+          <div class="list-head">
+            <h3>Đã xuất</h3>
             <button type="button" class="action ghost" id="btnRefreshLib">Làm mới</button>
           </div>
           <div id="library" class="library-list"></div>
         </div>
-      </aside>
+      </div>
 
-      <main class="videos-main mobile-show" id="videosMainPanel" aria-live="polite">
-        <div class="videos-main-inner">
-          <div id="stageTimeline" class="stage-timeline" aria-hidden="true"></div>
-          <div class="progress-wrap" aria-hidden="true">
-            <div id="bar" class="progress-bar"></div>
-          </div>
-          <p id="status">Chọn video bên trái hoặc dịch link mới.</p>
-
-          <div id="review">
-            <div class="review-sticky">
-              <span class="field-label">Duyệt bản dịch</span>
-              <video id="reviewSource" controls playsinline hidden></video>
-              <div class="review-toolbar">
-                <input id="cueFilter" type="search" placeholder="Lọc cue…" />
-              </div>
-              <div class="review-actions">
-                <button type="button" class="action" id="btnContinue">Tiếp tục lồng tiếng</button>
-                <button type="button" class="action ghost" id="btnSkip">Bỏ qua sửa</button>
-              </div>
-            </div>
-            <div id="cues" class="cue-list"></div>
-          </div>
-
-          <div id="result">
-            <div class="result-box">
-              <p id="resultMeta" class="hint"></p>
-              <video id="preview" controls playsinline preload="metadata"></video>
-              <p id="previewErr" class="preview-err" hidden></p>
-              <div id="link" class="result-actions"></div>
-            </div>
-          </div>
-        </div>
-      </main>
+      <footer>File xuất trong <code>output</code></footer>
     </div>
-
-    <footer>File xuất trong <code>output</code></footer>
-    </div><!-- workspace videos -->
-
-    </div><!-- page-pc-setup -->
 
     <div id="page-pages" class="page" hidden>
       <p class="lead">Placeholder.</p>
@@ -1247,21 +1427,39 @@
     let currentJobId = null;
     let reviewSegments = [];
     let systemHealth = null;
-    let activePreset = 'standard';
+    let activePreset = 'quality';
 
     const PRESETS = {
-      fast: { model: 'small', device: 'auto', audio_mode: 'subs', hint: 'Nhanh: ASR small, chỉ phụ đề.' },
-      standard: { model: 'medium', device: 'auto', audio_mode: 'keep_music', hint: 'Chuẩn: ASR medium + lồng tiếng (duck nếu Demucs không chạy).' },
-      quality: { model: 'medium', device: 'auto', audio_mode: 'duck', hint: 'Xịn: ASR medium + duck — ổn định trên Windows.' },
-      subs: { model: 'medium', device: 'auto', audio_mode: 'subs', hint: 'Chỉ phụ đề tiếng Việt, giữ audio gốc.' },
+      fast: {
+        model: 'small',
+        device: 'auto',
+        audio_mode: 'subs',
+        hint: 'Nhanh: ASR small + beam 1, không Gemini, chỉ phụ đề.',
+      },
+      standard: {
+        model: 'small',
+        device: 'auto',
+        audio_mode: 'duck',
+        hint: 'Chuẩn: ASR small + lồng tiếng đè — nhanh, không tách nhạc.',
+      },
+      quality: {
+        model: 'medium',
+        device: 'auto',
+        audio_mode: 'duck',
+        hint: 'Xịn (mặc định): ASR medium + Gemini + lồng tiếng đè — không tách nhạc nên nhanh và không rè.',
+      },
+      subs: {
+        model: 'small',
+        device: 'auto',
+        audio_mode: 'subs',
+        hint: 'Chỉ phụ đề tiếng Việt, giữ audio gốc.',
+      },
     };
-    const LS_PRESET = 'vidub_quality_preset';
+    // Bumped again: keep-music is no longer the default (Demucs bed sounded buzzy).
+    const LS_PRESET = 'vidub_quality_preset_v4';
 
     function resolveAudioModeForPreset(key) {
-      if (key === 'standard' && systemHealth && !systemHealth.keep_music_available) {
-        return 'duck';
-      }
-      const p = PRESETS[key] || PRESETS.standard;
+      const p = PRESETS[key] || PRESETS.quality;
       return p.audio_mode;
     }
     function applyPreset(key) {
@@ -1282,6 +1480,7 @@
       btn.addEventListener('click', () => applyPreset(btn.getAttribute('data-preset')));
     });
     try {
+      localStorage.removeItem('vidub_quality_preset');
       const saved = localStorage.getItem(LS_PRESET);
       if (saved && PRESETS[saved]) activePreset = saved;
     } catch (_) { /* ignore */ }
@@ -1295,17 +1494,15 @@
       chips.push(h.douyin_cookies_ok
         ? '<span class="health-chip ok">Cookies OK</span>'
         : '<span class="health-chip bad">Thiếu cookies</span>');
-      if (h.keep_music_available) {
-        chips.push('<span class="health-chip ok">Giữ nhạc</span>');
-      } else {
-        chips.push('<span class="health-chip warn">Nên dùng Duck</span>');
-      }
+      chips.push('<span class="health-chip ok">Lồng tiếng đè</span>');
       chips.push(h.gemini_configured
         ? '<span class="health-chip ok">Gemini</span>'
         : '<span class="health-chip bad">Thiếu Gemini key</span>');
       healthBarEl.innerHTML = chips.join('');
-      if (audioModeHintEl && !h.keep_music_available) {
-        audioModeHintEl.textContent = 'Demucs không chạy — preset Chuẩn dùng Duck.';
+      if (audioModeHintEl) {
+        audioModeHintEl.textContent = h.keep_music_available
+          ? 'Mặc định lồng tiếng đè lên tiếng gốc. «Tách nhạc» chậm hơn ~20 phút/clip.'
+          : 'Mặc định lồng tiếng đè lên tiếng gốc. «Tách nhạc» không khả dụng (thiếu Demucs).';
       }
     }
     async function loadHealth() {
@@ -1374,27 +1571,79 @@
       }).join('');
     }
 
-    function showVideosPanel(panel) {
-      const side = document.getElementById('videosSidePanel');
-      const main = document.getElementById('videosMainPanel');
-      if (!side || !main) return;
+    function showWorkCol(col) {
+      const tools = document.getElementById('colTools');
+      const run = document.getElementById('colRun');
+      const list = document.getElementById('colList');
+      if (!tools || !run || !list) return;
       if (window.matchMedia('(min-width: 961px)').matches) {
-        side.classList.add('mobile-show');
-        main.classList.add('mobile-show');
+        tools.classList.add('mobile-show');
+        run.classList.add('mobile-show');
+        list.classList.add('mobile-show');
         return;
       }
-      const showMain = panel === 'main';
-      side.classList.toggle('mobile-show', !showMain);
-      main.classList.toggle('mobile-show', showMain);
-      document.querySelectorAll('.videos-mobile-tab').forEach((btn) => {
-        btn.classList.toggle('active', btn.getAttribute('data-panel') === panel);
+      const showTools = col === 'tools';
+      const showRun = col === 'run';
+      const showList = col === 'list';
+      tools.classList.toggle('mobile-show', showTools);
+      run.classList.toggle('mobile-show', showRun);
+      list.classList.toggle('mobile-show', showList);
+      document.querySelectorAll('.col-mobile-tab').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-col') === col);
       });
     }
-    document.querySelectorAll('.videos-mobile-tab').forEach((btn) => {
+    document.querySelectorAll('.col-mobile-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
-        showVideosPanel(btn.getAttribute('data-panel') || 'side');
+        showWorkCol(btn.getAttribute('data-col') || 'tools');
       });
     });
+
+    function formatStaleSeconds(secs) {
+      const n = Number(secs) || 0;
+      if (n < 60) return n + ' giây';
+      if (n < 3600) return Math.round(n / 60) + ' phút';
+      return Math.round(n / 3600) + ' giờ';
+    }
+
+    function updateLiveBadge(data) {
+      const el = document.getElementById('liveBadge');
+      if (!el || !data) return;
+      const ls = data.live_state || 'idle';
+      el.className = 'live-badge ' + ls;
+      const labels = {
+        idle: '● Sẵn sàng',
+        running: '● Đang chạy',
+        stale: '● Có thể treo — kiểm tra hoặc restart Web UI',
+        error: '● Lỗi',
+        review: '● Chờ duyệt bản dịch',
+        done: '● Hoàn tất',
+      };
+      let txt = labels[ls] || labels.idle;
+      if (data.stale && data.seconds_since_update) {
+        txt += ' (' + formatStaleSeconds(data.seconds_since_update) + ' không cập nhật)';
+      }
+      el.textContent = txt;
+    }
+
+    function updateRunVideo(data) {
+      const rs = document.getElementById('runSource');
+      if (!rs) return;
+      const show =
+        data.source_url &&
+        (data.running || data.status === 'waiting_review' || data.status === 'running');
+      if (show) {
+        rs.hidden = false;
+        const url = data.source_url;
+        if (rs.getAttribute('data-src') !== url) {
+          rs.setAttribute('data-src', url);
+          rs.src = url;
+        }
+      } else {
+        rs.hidden = true;
+        rs.removeAttribute('data-src');
+        rs.removeAttribute('src');
+      }
+    }
 
     function highlightLibraryJob(jobId) {
       const box = document.getElementById('library');
@@ -1533,7 +1782,7 @@
         return 'Thiếu cookies Douyin. Export vào temp\\douyin_cookies.txt';
       }
       if (/Job is not waiting for review/i.test(s)) {
-        return 'Chưa tới bước duyệt — bấm Duyệt trong danh sách.';
+        return 'Chưa tới bước sửa sub — bấm «Sửa sub» trong danh sách bên phải.';
       }
       if (/Demucs|lameenc|separate/i.test(s)) {
         return 'Demucs lỗi — đã/ sẽ duck. Hoặc chọn Duck thủ công.';
@@ -1633,7 +1882,7 @@
       if (!res.ok) throw new Error(detailMessage(data.detail) || 'Không tải được bản dịch.');
       renderReview(data.segments || []);
       if (window.matchMedia('(max-width: 960px)').matches) {
-        showVideosPanel('main');
+        showWorkCol('run');
       }
     }
     function basenamePath(path) {
@@ -1701,10 +1950,10 @@
       go.disabled = false;
       setProgress(100);
       loadVideoPreview(outUrl, jobId);
-      showVideosPanel('main');
-      const mainPanel = document.getElementById('videosMainPanel');
-      if (mainPanel && window.matchMedia('(max-width: 960px)').matches) {
-        mainPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      showWorkCol('run');
+      const runCol = document.getElementById('colRun');
+      if (runCol && window.matchMedia('(max-width: 960px)').matches) {
+        runCol.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
     async function poll(jobId) {
@@ -1725,7 +1974,34 @@
         'Tiến độ: ' + Math.round(pct) + '%',
       ];
       if (data.error) lines.push('Lỗi: ' + detailMessage(data.error));
-      setStatus(lines.join('\n'), data.status === 'error' ? 'err' : (data.status === 'done' ? 'ok' : ''));
+      if (data.gemini_warning) {
+        lines.push('Gemini: ' + detailMessage(data.gemini_warning));
+      }
+      let statusKind = '';
+      if (data.status === 'error') statusKind = 'err';
+      else if (data.status === 'done') statusKind = 'ok';
+      else if (data.stale && data.running) statusKind = 'warn';
+      setStatus(lines.join('\n'), statusKind);
+      updateLiveBadge(data);
+      updateRunVideo(data);
+      if (data.stale && data.running) {
+        let staleHint =
+          ' — có thể treo. Thử preset Nhanh hoặc restart Web UI.';
+        if (data.stage === 'render') {
+          staleHint =
+            ' — FFmpeg đang ghép MP4. Video dài có thể 15–30 phút, chưa hẳn treo.';
+        } else if (data.stage === 'transcribe') {
+          staleHint =
+            ' — ASR lâu trên CPU. Thử preset Nhanh (Whisper small).';
+        }
+        setStatus(
+          lines.join('\n') +
+            '\n\n⚠ Không cập nhật ' +
+            formatStaleSeconds(data.seconds_since_update) +
+            staleHint,
+          'warn'
+        );
+      }
 
       if (data.status === 'done' || data.output_ready) {
         if (timer) clearInterval(timer);
@@ -1743,7 +2019,7 @@
         setProgress(48);
         try {
           await loadTranscript(jobId);
-          setStatus(lines.join('\n') + '\n\nSửa bản dịch rồi bấm «Tiếp tục».', '');
+          setStatus(lines.join('\n') + '\n\nSửa phụ đề (nếu cần) rồi bấm «Tạo MP4».', '');
         } catch (err) {
           setStatus(String(err.message || err), 'err');
         }
@@ -1760,7 +2036,7 @@
     function watchJob(jobId) {
       currentJobId = jobId;
       highlightLibraryJob(jobId);
-      showVideosPanel('main');
+      showWorkCol('run');
       if (timer) clearInterval(timer);
       timer = null;
       const alreadyShowing =
@@ -1846,7 +2122,7 @@
         setStatus('Dán link Douyin hoặc chọn file video.', 'err');
         return;
       }
-      const audioMode = audioModeEl ? audioModeEl.value : 'keep_music';
+      const audioMode = audioModeEl ? audioModeEl.value : 'duck';
       hideReview();
       hideResult();
       go.disabled = true;
@@ -1889,7 +2165,7 @@
         }
         currentJobId = jobId;
         highlightLibraryJob(jobId);
-        showVideosPanel('main');
+        showWorkCol('run');
         await watchJob(jobId);
         refreshLibrary();
       } catch (err) {
@@ -1901,25 +2177,34 @@
     async function refreshLibrary(autoFollow) {
       const box = document.getElementById('library');
       try {
-        const res = await fetch('/api/library');
+        // On a channel page show only that channel; on the single-link page
+        // show only videos that belong to no channel.
+        const scope = activeChannelId || 'none';
+        const res = await fetch('/api/library?channel_id=' + encodeURIComponent(scope));
         const data = await res.json();
         if (!res.ok) throw new Error('library');
         const items = data.items || [];
         if (!items.length) {
-          box.innerHTML = '<p class="hint">Chưa có video nào.</p>';
+          box.innerHTML = activeChannelId
+            ? '<p class="hint">Kênh này chưa có video nào. Bấm «Chạy kênh này».</p>'
+            : '<p class="hint">Chưa có video lẻ nào. Video của kênh nằm trong trang kênh đó.</p>';
           return;
         }
         box.innerHTML = items.slice(0, 24).map((it) => {
           const title = it.title || it.douyin_id || it.job_id;
           let st = it.review_ready ? 'chờ duyệt' : (it.output_ready ? 'xong' : (it.status || ''));
           if (it.stale) st = 'treo';
+          else if (it.live_state === 'running') st = 'đang chạy';
           const stVi = st === 'error' ? 'lỗi' : (st === 'treo' ? 'treo' : (st === 'running' ? 'đang chạy' : (st === 'pending' ? 'chờ' : st)));
           const staleBadge = it.stale ? '<span class="badge-stale">treo</span>' : '';
+          const runBadge = it.live_state === 'running' && !it.stale ? '<span class="badge-run">chạy</span>' : '';
           let action;
           if (it.output_ready) {
-            action = '<button type="button" data-open="' + escapeHtml(it.job_id) + '">Xem</button>';
+            action =
+              '<button type="button" data-open="' + escapeHtml(it.job_id) + '">Xem</button>' +
+              '<a class="btn-sm" download href="' + escapeHtml(it.output_url) + '">Tải MP4</a>';
           } else if (it.review_ready) {
-            action = '<button type="button" data-resume="' + escapeHtml(it.job_id) + '">Duyệt</button>';
+            action = '<button type="button" data-resume="' + escapeHtml(it.job_id) + '">Sửa sub</button>';
           } else if (it.running) {
             action = '<button type="button" data-watch="' + escapeHtml(it.job_id) + '">Theo dõi</button>';
           } else if (it.stale) {
@@ -1930,7 +2215,7 @@
           return (
             '<div class="library-item' + (it.stale ? ' stale' : '') + '">' +
               '<div class="library-text">' +
-                '<strong>' + escapeHtml(String(title)) + staleBadge + '</strong>' +
+                '<strong>' + escapeHtml(String(title)) + staleBadge + runBadge + '</strong>' +
                 '<small>' + escapeHtml(it.job_id) + '</small>' +
               '</div>' +
               action +
@@ -1959,111 +2244,228 @@
     }
     document.getElementById('btnRefreshLib').addEventListener('click', () => refreshLibrary());
 
-    function resolveWorkspace(route, part) {
-      if (route === 'feed') return 'daily';
-      if (route === 'dub' || route === 'manual' || route === 'library' || route === 'videos') {
-        return 'videos';
+    // Which channel the work page is showing; '' means the manual-link page.
+    let activeChannelId = '';
+
+    function parseRoute() {
+      const hash = (location.hash || '#/kenh').replace(/^#\/?/, '');
+      const parts = hash.split('/').filter(Boolean);
+      const head = parts[0] || 'kenh';
+      if (head === 'dich-le' || head === 'manual' || head === 'videos' || head === 'dub') {
+        return { view: 'manual', channelId: '' };
       }
-      if (route === 'pc-setup' || route === '') {
-        if (part === 'daily') return 'daily';
-        return 'videos';
+      if (head === 'kenh' || head === 'channel' || head === 'pc-setup' || head === 'feed') {
+        // Legacy #/pc-setup/videos links still mean the manual page.
+        if (parts[1] === 'videos' || parts[1] === 'manual') {
+          return { view: 'manual', channelId: '' };
+        }
+        return parts[1]
+          ? { view: 'channel', channelId: parts[1] }
+          : { view: 'home', channelId: '' };
       }
-      return 'daily';
+      return { view: 'home', channelId: '' };
     }
 
     function navigateRoute() {
-      const hash = (location.hash || '#/pc-setup/daily').replace(/^#\/?/, '');
-      const parts = hash.split('/');
-      const route = parts[0] || 'pc-setup';
-      const ws = resolveWorkspace(route, parts[1] || '');
+      const { view, channelId } = parseRoute();
+      activeChannelId = view === 'channel' ? channelId : '';
 
+      const navFor = view === 'manual' ? 'manual' : 'home';
       document.querySelectorAll('#workspaceNav a').forEach((a) => {
-        a.classList.toggle('active', a.getAttribute('data-workspace') === ws);
+        a.classList.toggle('active', a.getAttribute('data-workspace') === navFor);
       });
-      document.querySelectorAll('.workspace-panel').forEach((el) => {
-        el.classList.toggle('active', el.getAttribute('data-workspace') === ws);
-      });
-      const root = document.getElementById('page-pc-setup');
-      if (root) root.classList.add('active');
 
-      if (ws === 'daily') loadFeedStatus();
-      if (ws === 'videos') {
-        refreshLibrary(false);
-        showVideosPanel('side');
+      const home = document.getElementById('page-home');
+      const work = document.getElementById('page-pc-setup');
+      if (home) home.classList.toggle('active', view === 'home');
+      if (work) work.classList.toggle('active', view !== 'home');
+
+      const feedTools = document.getElementById('tools-feed');
+      const videoTools = document.getElementById('tools-videos');
+      const banner = document.getElementById('feedBanner');
+      const back = document.getElementById('backToChannels');
+      if (feedTools) feedTools.classList.toggle('hidden', view !== 'channel');
+      if (videoTools) videoTools.classList.toggle('hidden', view !== 'manual');
+      if (banner) banner.style.display = view === 'channel' ? '' : 'none';
+      if (back) back.hidden = view === 'home';
+
+      if (view === 'home') {
+        loadChannels();
+        return;
       }
+      refreshLibrary(false);
+      if (view === 'channel') loadFeedStatus();
+      if (window.matchMedia('(max-width: 960px)').matches) showWorkCol('tools');
     }
     window.addEventListener('hashchange', navigateRoute);
+
+    function channelCardHtml(ch) {
+      const warn = ch.last_error
+        ? '<p class="hint bad">' + escapeHtml(String(ch.last_error)) + '</p>'
+        : '';
+      return (
+        '<a class="channel-card' + (ch.enabled ? '' : ' disabled') + '" href="#/kenh/' + encodeURIComponent(ch.id) + '">' +
+          '<h3>' + escapeHtml(String(ch.label || ch.url)) + '</h3>' +
+          '<p class="channel-url">' + escapeHtml(String(ch.url)) + '</p>' +
+          '<div class="channel-stats">' +
+            '<span><b>' + (ch.exported_count || 0) + '</b>MP4 xong</span>' +
+            '<span><b>' + (ch.remaining || 0) + '</b>chờ tải</span>' +
+            '<span><b>' + (ch.daily_limit || 0) + '</b>clip/ngày</span>' +
+          '</div>' +
+          (ch.running_count ? '<p class="hint">Đang chạy ' + ch.running_count + ' video…</p>' : '') +
+          (ch.enabled ? '' : '<p class="hint">Đang tắt tự chạy.</p>') +
+          warn +
+        '</a>'
+      );
+    }
+
+    async function loadChannels() {
+      const grid = document.getElementById('channelGrid');
+      const subtitle = document.getElementById('homeSubtitle');
+      if (!grid) return;
+      try {
+        const res = await fetch('/api/channels');
+        const data = await res.json();
+        if (!res.ok) throw new Error('channels');
+        const list = data.channels || [];
+        const addBtn = document.getElementById('btnAddChannel');
+        if (addBtn) addBtn.disabled = list.length >= (data.max_channels || 5);
+        if (subtitle) {
+          subtitle.textContent = list.length
+            ? list.length + '/' + data.max_channels + ' kênh · chọn một kênh để lấy file đăng Reels.'
+            : 'Chưa có kênh nào. Bấm «Thêm kênh» để bắt đầu.';
+        }
+        grid.innerHTML = list.length
+          ? list.map(channelCardHtml).join('')
+          : '<p class="hint">Chưa có kênh nào.</p>';
+      } catch (err) {
+        grid.innerHTML = '<p class="hint">Không tải được danh sách kênh.</p>';
+      }
+    }
+
+    document.getElementById('btnAddChannel').addEventListener('click', () => {
+      const form = document.getElementById('addChannelForm');
+      form.hidden = !form.hidden;
+      if (!form.hidden) document.getElementById('newChannelUrl').focus();
+    });
+    document.getElementById('btnCancelAddChannel').addEventListener('click', () => {
+      document.getElementById('addChannelForm').hidden = true;
+    });
+    document.getElementById('addChannelForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const statusEl = document.getElementById('addChannelStatus');
+      const url = document.getElementById('newChannelUrl').value.trim();
+      if (!url) {
+        statusEl.textContent = 'Cần link kênh.';
+        return;
+      }
+      statusEl.textContent = 'Đang thêm…';
+      try {
+        const res = await fetch('/api/channels', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url,
+            name: document.getElementById('newChannelName').value.trim(),
+            daily_limit: parseInt(document.getElementById('newChannelLimit').value, 10) || 3,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(detailMessage(data.detail) || 'Không thêm được');
+        document.getElementById('newChannelUrl').value = '';
+        document.getElementById('newChannelName').value = '';
+        document.getElementById('addChannelForm').hidden = true;
+        statusEl.textContent = '';
+        location.hash = '#/kenh/' + encodeURIComponent(data.id);
+      } catch (err) {
+        statusEl.textContent = String(err.message || err);
+      }
+    });
+
+    function shortChannelLabel(url) {
+      const tail = String(url || '').replace(/\/+$/, '').split('/').pop() || url;
+      return tail.length > 22 ? tail.slice(0, 20) + '…' : tail;
+    }
 
     async function loadFeedStatus() {
       const statusEl = document.getElementById('feedStatus');
       const listEl = document.getElementById('feedVideoList');
       const banner = document.getElementById('feedBanner');
+      if (!activeChannelId) return;
       try {
-        const res = await fetch('/api/feed');
-        const data = await res.json();
-        if (!res.ok) throw new Error('feed');
-        const cfg = data.config || {};
-        document.getElementById('feedChannelUrl').value = cfg.channel_url || '';
-        document.getElementById('feedDailyLimit').value = cfg.daily_limit || 4;
-        document.getElementById('feedCatalogLimit').value = cfg.catalog_limit || 100;
-        document.getElementById('feedEnabled').checked = !!cfg.enabled;
-        document.getElementById('feedGemini').checked = !!cfg.gemini_polish;
-        document.getElementById('feedPauseReview').checked = !!cfg.pause_for_review;
-        document.getElementById('feedAudioMode').value = cfg.audio_mode || 'keep_music';
-        const st = data.state || {};
-        const geminiOk = data.gemini_configured;
+        const res = await fetch('/api/channels/' + encodeURIComponent(activeChannelId));
+        const ch = await res.json();
+        if (!res.ok) {
+          location.hash = '#/kenh';
+          return;
+        }
+
+        const nameBox = document.getElementById('feedChannelName');
+        if (document.activeElement !== nameBox) nameBox.value = ch.name || '';
+        document.getElementById('feedChannelUrlHint').textContent = ch.url;
+        document.getElementById('feedDailyLimit').value = ch.daily_limit || 3;
+        document.getElementById('feedQualityPreset').value = ch.quality_preset || 'quality';
+        document.getElementById('feedAudioMode').value = ch.audio_mode || 'duck';
+        document.getElementById('feedEnabled').checked = !!ch.enabled;
+        document.getElementById('feedGemini').checked = !!ch.gemini_polish;
+        document.getElementById('feedPauseReview').checked = !!ch.pause_for_review;
+
+        const health = await fetch('/api/channels').then((r) => r.json()).catch(() => ({}));
+        const geminiOk = health.gemini_configured;
+        const busy = health.busy;
         const keyHint = document.getElementById('feedGeminiKeyHint');
-        const keyWrap = document.getElementById('feedGeminiKeyWrap');
         if (keyHint && geminiOk) {
           keyHint.textContent = 'Đã có GEMINI_API_KEY (env) — không cần nhập lại. Ô dưới chỉ khi đổi key.';
         }
-        if (keyWrap && geminiOk) {
-          keyWrap.style.opacity = '0.85';
+
+        const perDay = ch.daily_limit || 3;
+        const loadHint = document.getElementById('feedLoadHint');
+        if (loadHint) {
+          // ~11 min per clip measured on this machine, preset Xịn.
+          loadHint.textContent = '≈ ' + ((perDay * 11) / 60).toFixed(1) + ' giờ máy mỗi ngày.';
         }
+
         if (banner) {
           let bcls = 'step-banner ';
           let btxt = '';
-          if (!cfg.channel_url) {
+          if (ch.last_error) {
             bcls += 'warn';
-            btxt = 'Dán link kênh và bấm Lưu.';
-          } else if (!geminiOk && document.getElementById('feedGemini').checked) {
+            btxt = 'Lỗi kênh: ' + ch.last_error;
+          } else if (!geminiOk && ch.gemini_polish) {
             bcls += 'warn';
             btxt = 'Cần GEMINI_API_KEY — hoặc tắt Gemini trong Tùy chọn thêm.';
-          } else if (st.catalog_count === 0) {
+          } else if (!ch.catalog_count) {
             bcls += 'warn';
-            btxt = 'Bấm «Làm mới danh sách» để lấy video từ kênh.';
-          } else if (data.busy) {
+            btxt = 'Bấm «Làm mới danh sách» để lấy video từ kênh này.';
+          } else if (busy) {
             bcls += 'warn';
-            btxt = 'Đang xử lý video… có thể mất vài phút (Demucs/Gemini).';
-          } else if (st.ran_today) {
+            btxt = 'Đang xử lý video… có thể mất vài phút.';
+          } else if (!ch.remaining) {
             bcls += 'ok';
-            btxt = 'Hôm nay đã chạy · ' + st.catalog_count + ' video trong danh sách · cursor ' + st.cursor;
+            btxt = 'Hết video mới — bấm «Làm mới danh sách» để quét lại kênh.';
           } else {
             bcls += 'ok';
-            btxt = 'Sẵn sàng — bấm «Chạy hôm nay» để tải ' + (cfg.daily_limit || 4) + ' video.';
+            btxt = ch.remaining + ' video chờ · «Chạy kênh này» sẽ làm ' + perDay + ' clip.';
           }
           banner.className = bcls;
           banner.textContent = btxt;
         }
-        statusEl.textContent =
-          (st.last_error ? 'Lỗi gần nhất: ' + st.last_error : '') +
-          (data.busy ? ' · Đang chạy feed…' : '');
-        const rows = data.catalog || [];
-        if (!rows.length) {
-          listEl.innerHTML = '<p class="hint">Chưa có danh sách.</p>';
-        } else {
-          listEl.innerHTML = rows.map((row) => {
-            const tags = [];
-            if (row.ingested) tags.push('đã tải');
-            if (row.below_cursor) tags.push('đã qua');
-            const tag = tags.length ? ' (' + tags.join(', ') + ')' : '';
-            return (
-              '<div class="feed-video-item' + (row.ingested ? ' ingested' : '') + '">' +
+
+        statusEl.textContent = busy ? 'Đang chạy…' : '';
+
+        const queue = (ch.catalog || []).filter((row) => !row.ingested && !row.below_cursor);
+        listEl.innerHTML = queue.length
+          ? queue.slice(0, 30).map((row) =>
+              '<div class="feed-video-item">' +
                 '<span class="idx">#' + (row.index + 1) + '</span>' +
-                '<span>' + escapeHtml(String(row.title || row.video_id || '')) + tag + '</span>' +
+                '<span>' + escapeHtml(String(row.title || row.video_id || '')) + '</span>' +
               '</div>'
-            );
-          }).join('');
+            ).join('')
+          : '<p class="hint">' + (ch.catalog_count ? 'Hết video mới.' : 'Chưa lấy danh sách.') + '</p>';
+
+        if (busy) {
+          await refreshLibrary(true);
+          showWorkCol('run');
         }
       } catch (_) {
         let staleMsg = 'Không kết nối API feed.';
@@ -2114,23 +2516,24 @@
           return;
         }
       }
+      if (!activeChannelId) return;
       const body = {
-        channel_url: document.getElementById('feedChannelUrl').value.trim(),
-        daily_limit: parseInt(document.getElementById('feedDailyLimit').value, 10) || 4,
-        catalog_limit: parseInt(document.getElementById('feedCatalogLimit').value, 10) || 100,
+        name: document.getElementById('feedChannelName').value.trim(),
+        daily_limit: parseInt(document.getElementById('feedDailyLimit').value, 10) || 3,
+        quality_preset: document.getElementById('feedQualityPreset').value,
+        audio_mode: document.getElementById('feedAudioMode').value,
         enabled: document.getElementById('feedEnabled').checked,
         gemini_polish: document.getElementById('feedGemini').checked,
         pause_for_review: document.getElementById('feedPauseReview').checked,
-        audio_mode: document.getElementById('feedAudioMode').value,
       };
       try {
-        const res = await fetch('/api/feed/config', {
+        const res = await fetch('/api/channels/' + encodeURIComponent(activeChannelId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Lưu thất bại');
+        if (!res.ok) throw new Error(detailMessage(data.detail) || 'Lưu thất bại');
         statusEl.textContent = 'Đã lưu cấu hình kênh.';
         await loadFeedStatus();
       } catch (err) {
@@ -2138,14 +2541,34 @@
       }
     });
 
+    document.getElementById('btnDeleteChannel').addEventListener('click', async () => {
+      if (!activeChannelId) return;
+      if (!confirm('Xoá kênh này khỏi danh sách? Video đã xuất vẫn giữ nguyên.')) return;
+      try {
+        const res = await fetch('/api/channels/' + encodeURIComponent(activeChannelId), {
+          method: 'DELETE',
+        });
+        if (!res.ok) throw new Error('Không xoá được');
+        location.hash = '#/kenh';
+      } catch (err) {
+        document.getElementById('feedStatus').textContent = String(err.message || err);
+      }
+    });
+
     document.getElementById('btnFeedRefreshCatalog').addEventListener('click', async () => {
       const statusEl = document.getElementById('feedStatus');
-      statusEl.textContent = 'Đang lấy catalog từ Douyin…';
+      if (!activeChannelId) return;
+      statusEl.textContent = 'Đang lấy danh sách video từ Douyin…';
       try {
-        const res = await fetch('/api/feed/refresh-catalog', { method: 'POST' });
+        const fd = new FormData();
+        fd.append('channel_id', activeChannelId);
+        const res = await fetch('/api/feed/refresh-catalog', { method: 'POST', body: fd });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Lỗi catalog');
-        statusEl.textContent = 'Catalog: ' + data.catalog_count + ' video.';
+        if (!res.ok) throw new Error(detailMessage(data.detail) || 'Lỗi danh sách');
+        const mine = (data.channels || []).find((c) => c.url === document.getElementById('feedChannelUrlHint').textContent);
+        statusEl.textContent = mine
+          ? 'Đã lấy ' + mine.catalog_count + ' video, ' + mine.remaining + ' chờ xử lý.'
+          : 'Đã làm mới danh sách.';
         await loadFeedStatus();
       } catch (err) {
         statusEl.textContent = String(err.message || err);
@@ -2154,16 +2577,18 @@
 
     document.getElementById('btnFeedRun').addEventListener('click', async () => {
       const statusEl = document.getElementById('feedStatus');
-      statusEl.textContent = 'Đang chạy feed (tuần tự, có thể lâu)…';
+      if (!activeChannelId) return;
+      statusEl.textContent = 'Đang chạy kênh này (tuần tự, có thể lâu)…';
       try {
         const fd = new FormData();
         fd.append('force', 'true');
+        fd.append('channel_id', activeChannelId);
         const res = await fetch('/api/feed/run', { method: 'POST', body: fd });
         const data = await res.json();
         if (!res.ok) throw new Error(detailMessage(data.detail) || data.message || 'Lỗi');
         statusEl.textContent =
-          'Kết quả: ' + (data.status || '') +
-          ' · job: ' + ((data.job_ids || []).join(', ') || '—');
+          'Xong ' + (data.processed || 0) + ' video' +
+          ((data.errors || []).length ? ' · ' + data.errors.length + ' lỗi: ' + data.errors[0] : '');
         await loadFeedStatus();
         refreshLibrary();
       } catch (err) {

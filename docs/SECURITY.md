@@ -74,6 +74,24 @@ Additional:
 - Rate-limit and fail clearly when Douyin blocks the client; do not pretend success.
 - **Do not** treat Douyin ingestion as `BLOCKED` only because it is hard or previously discouraged in older policy text.
 
+### Channel listing runs a real browser (2026-08-29)
+
+yt-dlp no longer has a Douyin *user page* extractor, and plain HTTP to a profile
+returns the captcha interstitial, so `strategies/browser.py` drives Chromium
+(Playwright) to list a channel. Rules for that path:
+
+- The browser loads **the user's own** Douyin session: cookies they exported to
+  `temp/douyin_cookies.txt`, plus a persistent profile at
+  `temp/douyin_browser` (both gitignored working dirs, never committed).
+- The page issues its own signed listing request; we only read the JSON response.
+  We do **not** reimplement or forge Douyin's `a_bogus` signature.
+- **No captcha-solving service.** When Douyin challenges, we open a visible
+  window and wait (`DOUYIN_BROWSER_LOGIN_WAIT_S`, default 240 s) for the person
+  at the keyboard to clear it; if they do not, we fail with a clear message.
+- Nothing is uploaded and no other site is visited: the browser opens only the
+  channel URL the user configured.
+- Set `DOUYIN_LIST_STRATEGY=ytdlp` to disable the browser path entirely.
+
 ## External network dependencies
 
 | Dependency | Possible network | Required? |
@@ -82,7 +100,9 @@ Additional:
 | Argos language packs | Pack download/setup | Offline MT when `TRANSLATE_BACKEND=argos` |
 | **deep-translator (MyMemory/Google)** | HTTPS to free MT endpoints per cue | **Default translation** (`TRANSLATE_BACKEND=auto`) |
 | Direct URL `VideoSource` | HTTPS GET of direct media | Optional helper (`DirectUrlSource`) |
-| **Douyin Source** (`YtDlpStrategy`) | Douyin / CDN via **yt-dlp**; optional cookies file or `--cookies-from-browser` | **Mandatory product path** |
+| **Douyin Source** (`YtDlpStrategy`) | Douyin / CDN via **yt-dlp**; optional cookies file or `--cookies-from-browser` | **Mandatory product path** (video download) |
+| **Douyin channel listing** (`strategies/browser.py`) | Chromium (Playwright) opens the configured channel URL with the user's cookies; reads the page's own `aweme/post` JSON | **Mandatory** — yt-dlp has no user-page extractor |
+| Playwright Chromium | ~200 MB one-time download via `python -m playwright install chromium` | Needed for channel listing |
 
 | demucs | First-time model weight download | Keep-music dub |
 | piper-tts voice ONNX | Manual/one-time HF download | Optional offline TTS |

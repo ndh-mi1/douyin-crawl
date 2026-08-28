@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -42,6 +43,109 @@ def test_schedule_natural_prefers_full_speech(tmp_path: Path) -> None:
     assert start == 0.0
     assert end > start
     assert path == fit.resolve()
+
+
+def test_schedule_keeps_cues_ordered_at_the_end_of_the_clip(tmp_path: Path) -> None:
+    """Backlog pushed the last cue past the clip end, giving end < start.
+
+    The ASS writer then rejected the whole subtitle file and the job died at 88%.
+    """
+    from core.tts import _schedule_natural_clips
+
+    items = []
+    for index, seg in enumerate(
+        [
+            TranscriptSegment(60.0, 66.0, "a", translation="câu một rất dài"),
+            TranscriptSegment(66.4, 69.6, "b", translation="câu hai cũng dài"),
+        ]
+    ):
+        raw = tmp_path / f"raw{index}.wav"
+        fit = tmp_path / f"fit{index}.wav"
+        raw.write_bytes(b"RIFF")
+        items.append((seg, raw, fit))
+
+    with (
+        patch("core.tts.get_media_duration", return_value=9.0),
+        patch(
+            "core.tts._apply_atempo",
+            side_effect=lambda s, d, speed: (d.write_bytes(b"FIT"), d.resolve())[1],
+        ),
+    ):
+        placed = _schedule_natural_clips(items, total_duration=70.9, max_tempo=1.2)
+
+    for start, end, _path in placed:
+        assert end > start, f"cue ends before it starts: {start} → {end}"
+        assert start <= 70.9
+
+
+def test_schedule_never_pulls_line_across_long_silence(tmp_path: Path) -> None:
+    """A line spoken at 122s must not be dubbed at 24s just because the gap is free."""
+    from core.tts import _schedule_natural_clips
+
+    items = []
+    for index, seg in enumerate(
+        [
+            TranscriptSegment(16.26, 27.77, "a", translation="câu một rất dài"),
+            TranscriptSegment(121.98, 125.50, "b", translation="câu hai rất dài"),
+            TranscriptSegment(125.70, 129.58, "c", translation="câu ba"),
+        ]
+    ):
+        raw = tmp_path / f"raw{index}.wav"
+        fit = tmp_path / f"fit{index}.wav"
+        raw.write_bytes(b"RIFF")
+        items.append((seg, raw, fit))
+
+    # Each clip outgrows its slot, which is what used to trigger the early pull.
+    with (
+        patch("core.tts.get_media_duration", return_value=6.29),
+        patch(
+            "core.tts._apply_atempo",
+            side_effect=lambda s, d, speed: (d.write_bytes(b"FIT"), d.resolve())[1],
+        ),
+    ):
+        placed = _schedule_natural_clips(
+            items,
+            total_duration=433.9,
+            max_tempo=1.2,
+        )
+
+    second_start = placed[1][0]
+    assert second_start >= 121.98 - 0.6, f"line dragged {121.98 - second_start:.1f}s early"
+
+
+def test_dub_catches_up_across_back_to_back_cues(tmp_path: Path) -> None:
+    """Vietnamese runs longer than Chinese; the lag must not snowball each cue."""
+    from core.tts import _schedule_natural_clips
+
+    # Seven contiguous ~2s cues, each needing ~2.5s of speech: the shape that
+    # used to leave the dub 4.8s behind the original by the last line.
+    cues = [TranscriptSegment(i * 2.0, i * 2.0 + 2.0, "zh") for i in range(7)]
+    items = []
+    for index, seg in enumerate(cues):
+        raw = tmp_path / f"raw{index}.wav"
+        fit = tmp_path / f"fit{index}.wav"
+        raw.write_bytes(b"RIFF")
+        items.append((seg, raw, fit))
+
+    speeds: dict[Path, float] = {}
+
+    def fake_atempo(src: Path, dest: Path, speed: float) -> Path:
+        speeds[dest.resolve()] = speed
+        dest.write_bytes(b"FIT")
+        return dest.resolve()
+
+    def fake_duration(path: Path) -> float:
+        resolved = Path(path).resolve()
+        return 2.5 / speeds.get(resolved, 1.0)
+
+    with (
+        patch("core.tts.get_media_duration", side_effect=fake_duration),
+        patch("core.tts._apply_atempo", side_effect=fake_atempo),
+    ):
+        placed = _schedule_natural_clips(items, total_duration=20.0, max_tempo=1.2)
+
+    lag = placed[-1][0] - cues[-1].start
+    assert lag < 1.6, f"dub drifted {lag:.2f}s behind the original speech"
 
 
 def test_atempo_filters_chains_above_two() -> None:
@@ -133,6 +237,89 @@ def test_synthesize_edge_batch_mocked(
         _synthesize_edge_batch([("xin chào", out)])
     assert out.read_bytes().startswith(b"RIFF")
     assert not mp3.exists()
+
+
+def test_synthesize_edge_recovers_by_switching_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Edge refusing one sentence must not leave a silent clip."""
+    from core.tts import _synthesize_edge_batch
+
+    out = tmp_path / "a.wav"
+    used_voices: list[str] = []
+
+    class FlakyCommunicate:
+        def __init__(self, text, voice, rate="+0%", pitch="+0Hz"):
+            self.voice = voice
+            self.rate = rate
+
+        async def save(self, path: str) -> None:
+            used_voices.append(self.voice)
+            if self.voice == "vi-VN-NamMinhNeural":
+                raise RuntimeError("No audio was received.")
+            Path(path).write_bytes(b"ID3FAKEMP3")
+
+    fake_edge = MagicMock()
+    fake_edge.Communicate = FlakyCommunicate
+
+    def fake_to_wav(src: Path, dest: Path) -> Path:
+        dest.write_bytes(b"RIFFWAV")
+        return dest.resolve()
+
+    monkeypatch.setattr("core.tts.config.TTS_EDGE_VOICE", "vi-VN-NamMinhNeural")
+    monkeypatch.setattr(
+        "core.tts.config.TTS_EDGE_VOICE_FALLBACK", "vi-VN-HoaiMyNeural"
+    )
+    with (
+        patch.dict("sys.modules", {"edge_tts": fake_edge}),
+        patch("core.tts._ffmpeg_to_wav", side_effect=fake_to_wav),
+    ):
+        _synthesize_edge_batch([("xin chào", out)])
+
+    assert used_voices[-1] == "vi-VN-HoaiMyNeural"
+    assert out.read_bytes().startswith(b"RIFFWAV")
+
+
+def test_synthesize_edge_times_out_a_stalled_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalled Edge websocket must cost a timeout, not freeze the job."""
+    import asyncio
+
+    from core.tts import _synthesize_edge_batch
+
+    out = tmp_path / "a.wav"
+    calls: list[str] = []
+
+    class StallingCommunicate:
+        def __init__(self, text, voice, rate="+0%", pitch="+0Hz"):
+            self.voice = voice
+
+        async def save(self, path: str) -> None:
+            calls.append(self.voice)
+            if len(calls) == 1:
+                await asyncio.sleep(30)
+            Path(path).write_bytes(b"ID3FAKEMP3")
+
+    fake_edge = MagicMock()
+    fake_edge.Communicate = StallingCommunicate
+
+    def fake_to_wav(src: Path, dest: Path) -> Path:
+        dest.write_bytes(b"RIFFWAV")
+        return dest.resolve()
+
+    monkeypatch.setattr("core.tts.config.TTS_EDGE_ATTEMPT_TIMEOUT_S", 5.0)
+    with (
+        patch.dict("sys.modules", {"edge_tts": fake_edge}),
+        patch("core.tts._ffmpeg_to_wav", side_effect=fake_to_wav),
+    ):
+        started = time.monotonic()
+        _synthesize_edge_batch([("xin chào", out)])
+        elapsed = time.monotonic() - started
+
+    assert len(calls) >= 2, "stalled attempt should be abandoned and retried"
+    assert elapsed < 25, f"timeout did not fire, took {elapsed:.1f}s"
+    assert out.read_bytes().startswith(b"RIFFWAV")
 
 
 def test_resolve_backend_prefers_espeak(monkeypatch: pytest.MonkeyPatch) -> None:
