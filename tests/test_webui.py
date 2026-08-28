@@ -90,6 +90,47 @@ def test_startup_settles_jobs_left_running_by_a_restart(
     assert "khởi động lại" in (broken.error or "")
 
 
+def test_interrupted_job_turns_done_once_ffmpeg_finishes_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FFmpeg outlives the restart, so a job marked interrupted can still finish."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    import webui
+    from core.pipeline import read_status
+
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "output"
+    jobs.mkdir()
+    out.mkdir()
+    monkeypatch.setattr(config, "JOBS_DIR", jobs)
+    monkeypatch.setattr(webui.config, "JOBS_DIR", jobs)
+    monkeypatch.setattr(config, "OUTPUT_DIR", out)
+    monkeypatch.setattr(webui.config, "OUTPUT_DIR", out)
+
+    rendering = out / "half_written.mp4"
+    rendering.write_bytes(b"partial")
+    job_dir = jobs / "job_mid_render"
+    job_dir.mkdir()
+    status = _running_status("job_mid_render", rendering)
+    write_status(job_dir / "status.json", status)
+
+    playable = {"ready": False}
+    monkeypatch.setattr(webui, "_is_playable", lambda path: playable["ready"])
+
+    with TestClient(webui.create_app()) as test_client:
+        assert read_status(job_dir / "status.json").status == "error"
+
+        # FFmpeg finishes; the next poll must flip the job to done on its own.
+        playable["ready"] = True
+        payload = test_client.get("/api/jobs/job_mid_render").json()
+
+    assert payload["status"] == "done"
+    assert payload["output"] == str(rendering)
+    assert read_status(job_dir / "status.json").status == "done"
+
+
 def test_health(client) -> None:
     test_client, *_ = client
     with patch(

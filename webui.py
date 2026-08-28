@@ -74,6 +74,42 @@ def _is_playable(path: Path) -> bool:
         return False
 
 
+INTERRUPTED_ERROR = (
+    "Web UI khởi động lại giữa chừng nên job này dừng. "
+    "FFmpeg có thể vẫn đang ghi nốt file — bấm Làm mới sau vài phút, "
+    "nếu vẫn báo lỗi thì chạy lại video."
+)
+
+
+def _settle_interrupted_job(status_path: Path, status: JobStatus) -> bool:
+    """
+    Decide what became of a job whose worker thread died with the server.
+
+    Nothing will ever update its status.json again, so it would otherwise sit
+    at "running" forever. FFmpeg is a child process that often keeps writing
+    after the restart, so a playable output means the job really did finish.
+    Returns True when ``status`` was changed and should be written back.
+    """
+    planned = status.output or status.artifacts.get("planned_output")
+    output = Path(planned) if planned else None
+    if output and _is_playable(output):
+        status.output = str(output)
+        status.artifacts["output"] = str(output)
+        status.status = "done"
+        status.stage = "done"
+        status.progress = 100.0
+        status.error = None
+        logger.info("Recovered finished job %s after restart", status.job_id)
+        return True
+    if status.status == "error" and status.error == INTERRUPTED_ERROR:
+        # Still unreadable: FFmpeg is mid-write or the render never completed.
+        return False
+    status.status = "error"
+    status.error = INTERRUPTED_ERROR
+    logger.info("Marked interrupted job %s as error", status.job_id)
+    return True
+
+
 def _job_live_fields(status: JobStatus, running: bool) -> dict[str, Any]:
     secs = max(0, int(time.time() - _parse_updated_at(status.updated_at)))
     threshold = _job_stale_threshold(status.stage)
@@ -453,6 +489,9 @@ def create_app():
                 status = read_status(status_path)
             except PipelineError:
                 continue
+            if status.status == "error" and status.error == INTERRUPTED_ERROR:
+                if _settle_interrupted_job(status_path, status):
+                    write_status(status_path, status)
             out_ready = bool(
                 status.output
                 and Path(status.output).is_file()
@@ -737,6 +776,11 @@ def create_app():
             status = read_status(status_path)
         except PipelineError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        # An interrupted job can still be finishing in a stray FFmpeg process;
+        # re-check so the user sees "xong" once the file becomes readable.
+        if status.status == "error" and status.error == INTERRUPTED_ERROR:
+            if _settle_interrupted_job(status_path, status):
+                write_status(status_path, status)
         payload = status.to_dict()
         with lock:
             is_running = job_id in running
@@ -1080,24 +1124,8 @@ def create_app():
             if status.status not in {"running", "pending"}:
                 continue
 
-            planned = status.output or status.artifacts.get("planned_output")
-            output = Path(planned) if planned else None
-            if output and _is_playable(output):
-                status.output = str(output)
-                status.artifacts["output"] = str(output)
-                status.status = "done"
-                status.stage = "done"
-                status.progress = 100.0
-                status.error = None
-                logger.info("Recovered finished job %s after restart", status.job_id)
-            else:
-                status.status = "error"
-                status.error = (
-                    "Web UI khởi động lại giữa chừng nên job này dừng. "
-                    "Chạy lại video để có bản hoàn chỉnh."
-                )
-                logger.info("Marked interrupted job %s as error", status.job_id)
-            write_status(status_path, status)
+            if _settle_interrupted_job(status_path, status):
+                write_status(status_path, status)
 
     @app.on_event("startup")
     def _feed_scheduler_startup():
