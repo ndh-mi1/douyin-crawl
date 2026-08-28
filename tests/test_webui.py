@@ -294,6 +294,9 @@ def test_index_html(client) -> None:
     assert "lồng tiếng" in body
     assert "bắt đầu dịch" in body
     assert 'value="medium" selected' in res.text or "value='medium' selected" in res.text
+    # Landing page runs every channel without opening each one.
+    assert "btnRunAllChannels" in res.text
+    assert "Chạy toàn bộ kênh" in res.text
     assert "progress-bar" in body
     assert "btncontinue" in body
     assert "preview" in body

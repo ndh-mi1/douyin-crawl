@@ -363,6 +363,7 @@
       margin-bottom: 16px;
     }
     .home-title { margin: 0 0 4px; }
+    .home-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .add-channel-card {
       border: 1px solid var(--line);
       border-radius: var(--radius);
@@ -1154,8 +1155,12 @@
           <h2 class="home-title">Kênh của tôi</h2>
           <p class="hint" id="homeSubtitle">Chọn một kênh để xem video và lấy file đăng Reels.</p>
         </div>
-        <button type="button" class="btn-lg primary" id="btnAddChannel">+ Thêm kênh</button>
+        <div class="home-actions">
+          <button type="button" class="btn-lg" id="btnRunAllChannels">▶ Chạy toàn bộ kênh</button>
+          <button type="button" class="btn-lg primary" id="btnAddChannel">+ Thêm kênh</button>
+        </div>
       </div>
+      <p id="runAllStatus" class="hint"></p>
 
       <form id="addChannelForm" class="add-channel-card" hidden>
         <div class="field">
@@ -2330,6 +2335,15 @@
         const list = data.channels || [];
         const addBtn = document.getElementById('btnAddChannel');
         if (addBtn) addBtn.disabled = list.length >= (data.max_channels || 5);
+        const runAllBtn = document.getElementById('btnRunAllChannels');
+        const runnable = list.filter((c) => c.enabled).length;
+        if (runAllBtn && !runAllBtn.dataset.busy) {
+          runAllBtn.hidden = !list.length;
+          runAllBtn.title = runnable
+            ? 'Chạy lần lượt ' + runnable + ' kênh đang bật'
+            : 'Chưa kênh nào bật tự chạy';
+          runAllBtn.disabled = !runnable;
+        }
         if (subtitle) {
           subtitle.textContent = list.length
             ? list.length + '/' + data.max_channels + ' kênh · chọn một kênh để lấy file đăng Reels.'
@@ -2342,6 +2356,40 @@
         grid.innerHTML = '<p class="hint">Không tải được danh sách kênh.</p>';
       }
     }
+
+    document.getElementById('btnRunAllChannels').addEventListener('click', async () => {
+      const btn = document.getElementById('btnRunAllChannels');
+      const statusEl = document.getElementById('runAllStatus');
+      if (btn.disabled) return;
+      btn.disabled = true;
+      // Marks the run so the periodic card refresh below does not re-enable it.
+      btn.dataset.busy = '1';
+      statusEl.textContent =
+        'Đang chạy tất cả kênh, từng clip một — có thể mất vài giờ. ' +
+        'Cứ để tab này mở, danh sách bên dưới tự cập nhật.';
+      // The request only returns when every clip is done, so refresh the cards
+      // meanwhile: that is the only progress the user can see from here.
+      const ticker = setInterval(loadChannels, 20000);
+      try {
+        const fd = new FormData();
+        fd.append('force', 'true');
+        const res = await fetch('/api/feed/run', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(detailMessage(data.detail) || data.message || 'Lỗi');
+        const errs = data.errors || [];
+        statusEl.textContent =
+          'Xong ' + (data.processed || 0) + ' video' +
+          (errs.length ? ' · ' + errs.length + ' lỗi: ' + errs[0] : '') +
+          ' — mở từng kênh để tải MP4.';
+      } catch (err) {
+        statusEl.textContent = String(err.message || err);
+      } finally {
+        clearInterval(ticker);
+        delete btn.dataset.busy;
+        btn.disabled = false;
+        loadChannels();
+      }
+    });
 
     document.getElementById('btnAddChannel').addEventListener('click', () => {
       const form = document.getElementById('addChannelForm');
