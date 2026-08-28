@@ -17,6 +17,27 @@ Entry format:
 
 ---
 
+## 2026-08-29 (Số "còn chờ" không khớp thực tế; clip lỗi mất luôn)
+
+- Phase: 15
+- What changed: Kiểm tra theo yêu cầu user cho thấy hàng đợi sai. `pick_next_metas`
+  đẩy `cursor` **ngay khi chọn**, nên clip nào lỗi coi như đã tiêu thụ và không bao
+  giờ chạy lại; `remaining` cũng đếm theo cursor nên báo "còn 1" trong khi chỉ có 3/9
+  clip ra MP4. Thay bằng bookkeeping thật: `ChannelProgress.completed` +
+  `attempts`, clip lỗi được thử lại tới `FEED_MAX_ATTEMPTS` (2) rồi mới bỏ qua,
+  `is_done` còn kiểm tra file `output/<id>_vi.mp4` nên state cũ vẫn khớp và xoá MP4
+  thì clip quay lại hàng đợi. `acquire_video_meta` dùng `force=True` vì clip retry
+  đã bị dedupe chặn.
+- Files changed: `core/channel_feed.py`, `config.py`, `tests/test_channel_feed.py`,
+  `docs/PROGRESS.md`, `docs/TODO.md`
+- Tests run: `pytest tests -q` — 198 passed
+- Result: Trước: Garage báo "còn chờ 1" nhưng thật ra 6/9 clip mất trắng. Sau:
+  Garage còn chờ 7, đã xong 3; Thể dục còn chờ 52, đã xong 2; mỗi lần bấm chọn đúng
+  3 clip chưa có MP4.
+- Known issues: "1 lần bấm = 3 MP4" vẫn phụ thuộc job không lỗi; nay lỗi sẽ được thử
+  lại lần chạy sau thay vì mất.
+- Next step: Bấm «Chạy toàn bộ kênh» và đối chiếu số MP4 mới với số clip đã lấy.
+
 ## 2026-08-29 (Hai lỗi làm job kênh biến mất giữa chừng)
 
 - Phase: 15

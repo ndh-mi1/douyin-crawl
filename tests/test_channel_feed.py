@@ -133,10 +133,97 @@ def test_pick_next_metas_bottom_up_cursor(tmp_path: Path, monkeypatch) -> None:
     picked = pick_next_metas(cfg, load_feed_state(), CHANNEL_A)
     assert [m.video_id for m in picked] == ["111", "222"]
 
-    mark_ingested("111", path=state_path)
-    picked2 = pick_next_metas(cfg, load_feed_state(), CHANNEL_A)
-    assert [m.video_id for m in picked2] == ["333"]
-    assert load_feed_state().channels[CHANNEL_A].cursor == 3
+    # Nothing finished yet, so the same two are still first in line.
+    assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_A)] == [
+        "111",
+        "222",
+    ]
+
+    state = load_feed_state()
+    state.progress_for(CHANNEL_A).record_result("111", ok=True)
+    save_feed_state(state)
+    assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_A)] == [
+        "222",
+        "333",
+    ]
+
+
+def test_failed_clip_is_retried_then_given_up_on(tmp_path: Path, monkeypatch) -> None:
+    """A crashed clip must come back, not vanish from the queue like it used to."""
+    monkeypatch.setattr("core.channel_feed._state_path", lambda: tmp_path / "feed.json")
+    monkeypatch.setattr(
+        "core.douyin_source.state.default_state_path",
+        lambda: tmp_path / "douyin_state.json",
+    )
+    monkeypatch.setattr(config, "FEED_MAX_ATTEMPTS", 2)
+
+    save_feed_state(
+        FeedState(channels={CHANNEL_A: ChannelProgress(catalog=_catalog("111", "222"))})
+    )
+    cfg = _cfg(CHANNEL_A, daily_limit=1)
+
+    assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_A)] == ["111"]
+
+    state = load_feed_state()
+    state.progress_for(CHANNEL_A).record_result("111", ok=False)
+    save_feed_state(state)
+    assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_A)] == ["111"]
+
+    state = load_feed_state()
+    state.progress_for(CHANNEL_A).record_result("111", ok=False)
+    save_feed_state(state)
+    # Two failures is enough; the queue stops blocking on it.
+    assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_A)] == ["222"]
+
+
+def test_waiting_count_matches_clips_without_an_mp4(tmp_path: Path, monkeypatch) -> None:
+    """The «còn chờ» number counted picked clips as done even when they crashed."""
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(
+        "core.douyin_source.state.default_state_path",
+        lambda: tmp_path / "douyin_state.json",
+    )
+    save_feed_config(_cfg(CHANNEL_A, daily_limit=3))
+
+    progress = ChannelProgress(catalog=_catalog("111", "222", "333", "444"))
+    progress.record_result("111", ok=True)
+    progress.record_result("222", ok=False)
+    save_feed_state(FeedState(channels={CHANNEL_A: progress}))
+
+    channel = feed.feed_status_dict()["channels"][0]
+    assert channel["catalog_count"] == 4
+    # One finished; the crashed one is still waiting along with the untouched two.
+    assert channel["remaining"] == 3
+    assert channel["failed_count"] == 0
+
+
+def test_existing_mp4_counts_as_finished(tmp_path: Path, monkeypatch) -> None:
+    """Older state has no bookkeeping, so the exported file is the source of truth."""
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(
+        "core.douyin_source.state.default_state_path",
+        lambda: tmp_path / "douyin_state.json",
+    )
+    out = tmp_path / "output"
+    out.mkdir()
+    monkeypatch.setattr(config, "OUTPUT_DIR", out)
+    (out / "111_vi.mp4").write_bytes(b"MP4")
+
+    save_feed_config(_cfg(CHANNEL_A, daily_limit=3))
+    save_feed_state(
+        FeedState(channels={CHANNEL_A: ChannelProgress(catalog=_catalog("111", "222"))})
+    )
+
+    assert feed.feed_status_dict()["channels"][0]["remaining"] == 1
+    cfg = _cfg(CHANNEL_A, daily_limit=3)
+    picked = pick_next_metas(cfg, load_feed_state(), CHANNEL_A)
+    assert [m.video_id for m in picked] == ["222"]
 
 
 def _feed_run_env(tmp_path: Path, monkeypatch, cfg: FeedConfig):
@@ -359,6 +446,12 @@ def test_each_channel_keeps_its_own_cursor(tmp_path: Path, monkeypatch) -> None:
     assert [m.video_id for m in pick_next_metas(cfg, load_feed_state(), CHANNEL_B)] == ["b1"]
 
     state = load_feed_state()
-    assert state.channels[CHANNEL_A].cursor == 1
-    assert state.channels[CHANNEL_B].cursor == 1
+    state.progress_for(CHANNEL_A).record_result("a1", ok=True)
+    save_feed_state(state)
+
+    state = load_feed_state()
+    assert state.channels[CHANNEL_A].completed == ["a1"]
+    assert state.channels[CHANNEL_B].completed == []
     assert [m.video_id for m in pick_next_metas(cfg, state, CHANNEL_A)] == ["a2"]
+    # Finishing a clip in A must not move B along.
+    assert [m.video_id for m in pick_next_metas(cfg, state, CHANNEL_B)] == ["b1"]

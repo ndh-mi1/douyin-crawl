@@ -253,6 +253,8 @@ FEED_STATE_FILE = Path(
 # Per channel, per day. 5 channels x 3 clips is roughly 2.5 h of CPU here.
 FEED_DAILY_LIMIT = int(os.getenv("FEED_DAILY_LIMIT", "3"))
 FEED_CATALOG_LIMIT = int(os.getenv("FEED_CATALOG_LIMIT", "100"))
+# How many times a clip is retried on later runs before the queue moves past it.
+FEED_MAX_ATTEMPTS = int(os.getenv("FEED_MAX_ATTEMPTS", "2"))
 FEED_MAX_CHANNELS = int(os.getenv("FEED_MAX_CHANNELS", "5"))
 FEED_SCHEDULER_ENABLED = os.getenv("FEED_SCHEDULER_ENABLED", "1").strip().lower() not in {
     "0",

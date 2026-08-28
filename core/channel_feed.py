@@ -186,16 +186,59 @@ class ChannelProgress:
     """Where the feed has got to inside one channel's catalog."""
 
     catalog: list[dict[str, Any]] = field(default_factory=list)
+    # Video ids that actually produced an MP4. A cursor alone used to mark a
+    # video consumed the moment it was picked, so a crashed clip was skipped
+    # forever and the "còn chờ" count no longer matched reality.
+    completed: list[str] = field(default_factory=list)
+    # Failed attempts per video id; a clip is retried on the next run until it
+    # hits FEED_MAX_ATTEMPTS, then it stops blocking the queue.
+    attempts: dict[str, int] = field(default_factory=dict)
     cursor: int = 0
     last_error: str | None = None
+
+    def is_done(self, video_id: str) -> bool:
+        """
+        Finished means an MP4 exists, not merely that the clip was picked.
+
+        The file is checked too, so state written before this bookkeeping
+        existed still lines up, and deleting an MP4 puts the clip back in the
+        queue instead of leaving a phantom "done".
+        """
+        if not video_id:
+            return False
+        if video_id in self.completed:
+            return True
+        return (config.OUTPUT_DIR / f"{video_id}_vi.mp4").is_file()
+
+    def is_exhausted(self, video_id: str) -> bool:
+        max_tries = max(1, int(getattr(config, "FEED_MAX_ATTEMPTS", 2)))
+        return int(self.attempts.get(video_id, 0)) >= max_tries
+
+    def record_result(self, video_id: str, *, ok: bool) -> None:
+        if not video_id:
+            return
+        if ok:
+            self.attempts.pop(video_id, None)
+            if video_id not in self.completed:
+                self.completed.append(video_id)
+            return
+        self.attempts[video_id] = int(self.attempts.get(video_id, 0)) + 1
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChannelProgress:
         catalog = data.get("catalog")
         if not isinstance(catalog, list):
             catalog = []
+        done = data.get("completed")
+        if not isinstance(done, list):
+            done = []
+        tries = data.get("attempts")
+        if not isinstance(tries, dict):
+            tries = {}
         return cls(
             catalog=[dict(x) for x in catalog if isinstance(x, dict)],
+            completed=[str(x) for x in done if str(x)],
+            attempts={str(k): int(v or 0) for k, v in tries.items()},
             cursor=max(0, int(data.get("cursor") or 0)),
             last_error=data.get("last_error"),
         )
@@ -409,18 +452,18 @@ def pick_next_metas(
     daily_limit = limit or (channel.daily_limit if channel else config.FEED_DAILY_LIMIT)
 
     picked: list[DouyinVideoMeta] = []
-    idx = progress.cursor
-    catalog = progress.catalog
-    while idx < len(catalog) and len(picked) < daily_limit:
-        row = catalog[idx]
+    for row in progress.catalog:
+        if len(picked) >= daily_limit:
+            break
         vid = str(row.get("video_id") or "")
-        idx += 1
         if not vid or vid == "unknown":
             continue
-        if was_ingested(vid):
+        # Downloaded-but-unfinished clips must come back: only a real MP4 or a
+        # run out of retries takes a video off the queue.
+        if progress.is_done(vid) or progress.is_exhausted(vid):
             continue
         picked.append(_meta_from_catalog_row(row))
-    progress.cursor = idx
+    progress.cursor = len(progress.completed)
     save_feed_state(state)
     return picked
 
@@ -429,12 +472,17 @@ def _catalog_rows(progress: ChannelProgress) -> list[dict[str, Any]]:
     rows = []
     for i, row in enumerate(progress.catalog):
         vid = str(row.get("video_id") or "")
+        done = progress.is_done(vid)
         rows.append(
             {
                 **row,
                 "index": i,
+                "done": done,
+                "attempts": int(progress.attempts.get(vid, 0)),
+                "exhausted": progress.is_exhausted(vid),
+                # Downloaded, which is not the same as finished.
                 "ingested": was_ingested(vid) if vid else False,
-                "below_cursor": i < progress.cursor,
+                "below_cursor": done,
             }
         )
     return rows
@@ -456,8 +504,9 @@ def feed_status_dict() -> dict[str, Any]:
                 "cursor": progress.cursor,
                 "catalog_count": len(progress.catalog),
                 "remaining": sum(
-                    1 for r in rows if not r["ingested"] and not r["below_cursor"]
+                    1 for r in rows if not r["done"] and not r["exhausted"]
                 ),
+                "failed_count": sum(1 for r in rows if r["exhausted"]),
                 "last_error": progress.last_error,
                 "catalog": rows,
             }
@@ -518,6 +567,15 @@ def _preset_artifacts(preset: str) -> dict[str, str]:
         "cover_old_subs": "0",
         "quality_preset": p or "standard",
     }
+
+
+def _record_channel_result(url: str, video_id: str, *, ok: bool) -> None:
+    """Persist one clip's outcome immediately, so a crash cannot lose it."""
+    if not video_id:
+        return
+    state = load_feed_state()
+    state.progress_for(url).record_result(video_id, ok=ok)
+    save_feed_state(state)
 
 
 def _metas_for_channel(cfg: FeedConfig, url: str) -> list[DouyinVideoMeta]:
@@ -602,8 +660,11 @@ def run_channel_feed(
                 continue
 
             for meta in metas:
+                vid = str(meta.video_id or "")
                 try:
-                    acquired = acquire_video_meta(meta, skip_ingested=True)
+                    # Forced: a retry means the media was already downloaded on
+                    # the failed run, and dedupe would otherwise refuse it.
+                    acquired = acquire_video_meta(meta, skip_ingested=False, force=True)
                     stem = f"dy_{meta.video_id or acquired.local_path.stem}"[:80]
                     result = run_pipeline(
                         acquired.local_path,
@@ -628,6 +689,7 @@ def run_channel_feed(
                     )
                     channel_jobs.append(result.job_id)
                     job_ids.append(result.job_id)
+                    _record_channel_result(url, vid, ok=True)
                     logger.info(
                         "Feed completed job %s for %s (%s)",
                         result.job_id,
@@ -638,11 +700,13 @@ def run_channel_feed(
                     msg = str(exc)
                     channel_errors.append(msg)
                     errors.append(f"{url}: {msg}")
+                    _record_channel_result(url, vid, ok=False)
                     logger.error("Feed item failed %s: %s", meta.video_id, msg)
                 except Exception as exc:  # noqa: BLE001
                     msg = str(exc)
                     channel_errors.append(msg)
                     errors.append(f"{url}: {msg}")
+                    _record_channel_result(url, vid, ok=False)
                     logger.exception("Feed item crashed %s", meta.video_id)
 
             per_channel.append(
