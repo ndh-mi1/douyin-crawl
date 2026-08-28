@@ -158,7 +158,10 @@ def test_transcribe_success_mocked(sample_wav: Path) -> None:
     assert fake_model.transcribe.call_count == 2
 
 
-def test_transcribe_empty_transcript_error(sample_wav: Path) -> None:
+def test_silent_clip_yields_no_cues_instead_of_failing_the_job(
+    sample_wav: Path,
+) -> None:
+    """A clip with no speech at all should ship as-is, not kill the channel run."""
     fake_model = MagicMock()
     fake_model.transcribe.return_value = (iter([]), SimpleNamespace())
     holder = WhisperModelHolder(
@@ -166,8 +169,7 @@ def test_transcribe_empty_transcript_error(sample_wav: Path) -> None:
         device="cpu",
         compute_type="int8",
     )
-    with pytest.raises(TranscriptionError, match="no speech segments"):
-        transcribe_audio(sample_wav, holder=holder)
+    assert transcribe_audio(sample_wav, holder=holder) == []
 
 
 def test_music_only_clip_yields_no_cues_instead_of_an_error(sample_wav: Path) -> None:

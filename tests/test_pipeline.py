@@ -131,6 +131,66 @@ def test_run_pipeline_mocked_success(tmp_path: Path) -> None:
     assert (jobs / "testjob" / "transcript.json").is_file()
 
 
+def test_gemini_failure_falls_back_to_the_plain_translation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Gemini outage must not fail the job — it only skips the polish step."""
+    from core.errors import TranslationError
+
+    monkeypatch.setattr("config.GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("config.GEMINI_POLISH_ENABLED", True)
+
+    video = tmp_path / "sample.mp4"
+    video.write_bytes(b"fake")
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "out" / "final.mp4"
+
+    def fake_extract(src, dest, **_kw):
+        Path(dest).write_bytes(b"RIFF")
+        return Path(dest).resolve()
+
+    def fake_subs(segs, ass, srt):
+        Path(ass).write_text("ASS", encoding="utf-8")
+        Path(srt).write_text("SRT", encoding="utf-8")
+        return Path(ass).resolve(), Path(srt).resolve()
+
+    def fake_render(video_path, ass, output, **kwargs):
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"mp4")
+        return Path(output).resolve()
+
+    with (
+        patch("core.pipeline.validate_video_input", side_effect=lambda p, **k: Path(p).resolve()),
+        patch("core.pipeline.require_ffmpeg", return_value="ffmpeg"),
+        patch("core.pipeline.extract_audio", side_effect=fake_extract),
+        patch(
+            "core.pipeline.transcribe_audio",
+            side_effect=lambda *a, **k: [TranscriptSegment(0.0, 1.0, "你好")],
+        ),
+        patch(
+            "core.pipeline.translate_segments",
+            side_effect=lambda segs: [
+                TranscriptSegment(0.0, 1.0, "你好", translation="xin chào")
+            ],
+        ),
+        patch(
+            "core.translator_gemini.polish_segments_gemini",
+            side_effect=TranslationError("Gemini API returned 503", stage="gemini"),
+        ),
+        patch("core.pipeline.generate_subtitles", side_effect=fake_subs),
+        patch("core.pipeline.render_subtitle", side_effect=fake_render),
+        patch("core.pipeline.config.OUTPUT_DIR", tmp_path / "output"),
+        patch("core.pipeline.config.JOBS_DIR", jobs),
+    ):
+        result = run_pipeline(
+            video, output_path=out, job_id="geminifail", jobs_dir=jobs, dub=False
+        )
+
+    status = read_status(result.status_path)
+    assert status.status == "done"
+    assert "503" in status.artifacts.get("gemini_warning", "")
+
+
 def test_music_only_clip_ships_the_source_video(tmp_path: Path) -> None:
     """No real speech: publish the clip, do not invent subtitles or a dub."""
     video = tmp_path / "sample.mp4"

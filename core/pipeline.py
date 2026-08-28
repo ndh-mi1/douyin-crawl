@@ -15,7 +15,7 @@ from typing import Any
 import config
 from core.audio import extract_audio
 from core.downloader import validate_video_input
-from core.errors import AppError, PipelineError, SeparationError
+from core.errors import AppError, PipelineError, SeparationError, TranslationError
 from core.ffmpeg_utils import get_media_duration, get_video_dimensions, require_ffmpeg
 from core.mixer import mix_dub_audio
 from core.renderer import render_subtitle

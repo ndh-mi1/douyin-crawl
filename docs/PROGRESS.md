@@ -17,6 +17,26 @@ Entry format:
 
 ---
 
+## 2026-08-29 (Hai lỗi làm job kênh biến mất giữa chừng)
+
+- Phase: 15
+- What changed: Chạy thật kênh Garage lộ hai lỗi. (1) `core/pipeline.py` bắt
+  `TranslationError` để bỏ qua Gemini khi API lỗi nhưng **không import** tên đó, nên
+  Gemini hỏng → `NameError` → job chết ở 46%. (2) Clip không có tiếng nào khiến
+  `transcribe_audio` raise "produced no speech segments", làm hỏng job thay vì xuất
+  video gốc — nhánh music-only chỉ xử lý trường hợp có cue nhưng bị lọc hết.
+  Thêm nút landing "Chạy toàn bộ kênh" (commit trước) và cho job bị gián đoạn được
+  kiểm tra lại mỗi lần UI đọc, vì FFmpeg con vẫn ghi tiếp sau khi server restart.
+- Files changed: `core/pipeline.py`, `core/transcriber.py`, `webui.py`,
+  `webui_static/index.html`, `tests/test_pipeline.py`, `tests/test_transcriber.py`,
+  `tests/test_webui.py`, `docs/PROGRESS.md`, `docs/TODO.md`
+- Tests run: `pytest tests -q` — 195 passed (thêm test soft-fail Gemini, clip câm,
+  và job gián đoạn tự chuyển done)
+- Result: Nhánh soft-fail Gemini trước đây **chưa hề có test**, nên `NameError` lọt
+  qua. Job `20260828_190051` (Garage, 7 ph 35) render xong 285 MB dù server restart.
+- Known issues: Job `20260828_191345` và `20260828_192314` đã hỏng, cần chạy lại.
+- Next step: Chạy lại toàn bộ kênh bằng nút mới sau khi restart Web UI.
+
 ## 2026-08-29 (Lồng tiếng tụt dần sau thoại gốc)
 
 - Phase: 15

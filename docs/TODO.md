@@ -9,6 +9,7 @@ Keep tasks granular. Never mark complete without verification recorded in `PROGR
 - [ ] Chạy lại preset Xịn để xem MT sạch + Gemini cho kết quả tốt tới đâu (bản Xịn hiện tại dịch trên MT còn rò ngữ cảnh)
 - [ ] **Song song hoá Edge TTS** — nút thắt số 1 theo benchmark: 8–15 s/câu, tuần tự, chiếm 27–65% thời gian job. `asyncio.Semaphore(4)` trong `_run_all`, giữ nhỏ để tránh rate limit
 - [ ] Bật `h264_nvenc` khi có GPU — render tốn 3 ph 46 cho clip 71 s với blur
+- [ ] Chạy lại 2 job hỏng: `20260828_191345` (Gemini NameError) và `20260828_192314` (clip câm)
 - [ ] Nghe kiểm chứng dub đã bám thoại gốc sau khi vá trôi nhịp (Gemini ngân sách ký tự + bỏ rate -5% + tempo bắt kịp) — mô phỏng còn +0.35 s
 - [ ] Cấu hình `GEMINI_API_KEY` + thêm kênh trên `#/kenh`, chạy thử 1 ngày
 

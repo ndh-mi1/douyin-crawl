@@ -556,19 +556,16 @@ def _transcribe_with_model(
     )
 
     if not results:
-        if raw_segments:
-            # Whisper produced only cues it doubted — a music-only clip. Callers
-            # publish the source video instead of inventing subtitles for it.
-            logger.info(
-                "All %s ASR cues from %s were low-confidence; treating as no speech.",
-                len(raw_segments),
-                path.name,
-            )
-            return []
-        raise TranscriptionError(
-            "Transcription produced no speech segments "
-            "(empty transcript). Check that the audio contains speech."
+        # Whisper ran fine and simply heard nothing worth keeping — either no
+        # cues at all, or only ones it doubted. Both mean a music-only clip, and
+        # callers publish the source video instead of inventing subtitles.
+        # A genuinely broken audio file fails earlier, inside the model.
+        logger.info(
+            "No usable speech in %s (%s raw cues); treating as music-only.",
+            path.name,
+            len(raw_segments),
         )
+        return []
 
     logger.info(
         "Transcribed %s segments from %s (device=%s)",
