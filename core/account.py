@@ -285,6 +285,57 @@ def authenticate_account(email: str, password: str) -> tuple[bool, Account | Non
     return True, acc, "Đăng nhập thành công."
 
 
+def get_or_create_google_account(email: str) -> Account:
+    """Find existing account by email or create a new one with 1 free credit."""
+    clean_email = (email or "").strip().lower()
+    existing = get_account_by_email(clean_email)
+    if existing:
+        return existing
+
+    account_id = f"acc_{secrets.token_hex(6)}"
+    new_token = f"tk_{secrets.token_urlsafe(24)}"
+
+    from core.account_supabase import is_supabase_enabled, supabase_create_account
+
+    if is_supabase_enabled():
+        try:
+            row = supabase_create_account(
+                account_id=account_id,
+                token=new_token,
+                email=clean_email,
+                password_hash="",
+                free_remaining=1,
+                credits=0,
+            )
+            if row:
+                return Account(
+                    account_id=row["account_id"],
+                    token=row["token"],
+                    email=clean_email,
+                    free_remaining=1,
+                    credits=0,
+                )
+        except Exception as exc:
+            logger.error("Failed to create Google account on Supabase: %s", exc)
+
+    with _lock:
+        data = _load_accounts_locked()
+        acc = Account(
+            account_id=account_id,
+            token=new_token,
+            email=clean_email,
+            password_hash="",
+            free_remaining=1,
+            credits=0,
+            free_used=False,
+            processed_jobs=[],
+        )
+        data[account_id] = asdict(acc)
+        _save_accounts_locked(data)
+        logger.info("Created new Google account: %s (%s)", account_id, clean_email)
+        return acc
+
+
 def get_or_create_account(token: str | None = None, email: str = "") -> Account:
     """
     Get existing account by token or create a fresh one with 1 free clip.

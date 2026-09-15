@@ -71,6 +71,16 @@ export const api = {
       method: "POST",
     }),
 
+  loginWithGoogle: (accessToken: string) =>
+    fetchApi<{ success: boolean; token: string; email: string; free_remaining: number; credits: number }>(
+      "/api/auth/google",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access_token: accessToken }),
+      }
+    ),
+
   // Payment
   createPaymentOrder: (packageId: string, token: string) => {
     const formData = new FormData();

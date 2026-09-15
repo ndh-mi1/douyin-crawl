@@ -2006,6 +2006,60 @@ def create_app():
     def auth_logout():
         return {"success": True, "message": "Đã đăng xuất thành công."}
 
+    @app.post("/api/auth/google")
+    async def auth_google(request: Request, body: dict = Body(...)):
+        from core.account import get_or_create_google_account
+        access_token = str(body.get("access_token") or "").strip()
+        if not access_token:
+            raise HTTPException(status_code=400, detail="Thiếu access token xác thực.")
+
+        supabase_url = config.SUPABASE_URL
+        service_key = config.SUPABASE_SERVICE_ROLE_KEY
+        if not (supabase_url and service_key):
+            raise HTTPException(status_code=500, detail="Chưa cấu hình Supabase trên máy chủ.")
+
+        import json
+        import urllib.request
+        user_url = f"{supabase_url.rstrip('/')}/auth/v1/user"
+        req = urllib.request.Request(
+            user_url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "apikey": service_key,
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            logger.warning("Supabase Google Auth verification error: %s", exc)
+            raise HTTPException(status_code=401, detail="Xác thực Google không thành công hoặc phiên đã hết hạn.") from exc
+
+        email = data.get("email")
+        if not email:
+            raise HTTPException(status_code=400, detail="Không tìm thấy email từ tài khoản Google.")
+
+        acc = get_or_create_google_account(email)
+        return {
+            "success": True,
+            "message": "Đăng nhập Google thành công!",
+            "token": acc.token,
+            "email": acc.email,
+            "free_remaining": acc.free_remaining,
+            "credits": acc.credits,
+            "total_available": acc.total_available,
+            "gemini_api_key": getattr(acc, "gemini_api_key", "") or "",
+            "account": {
+                "account_id": acc.account_id,
+                "email": acc.email,
+                "free_remaining": acc.free_remaining,
+                "credits": acc.credits,
+                "total_available": acc.total_available,
+                "gemini_api_key": getattr(acc, "gemini_api_key", "") or "",
+            },
+        }
+
     @app.post("/api/payment/create-order")
     def create_payment_order(
         request: Request,

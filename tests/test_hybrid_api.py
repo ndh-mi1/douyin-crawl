@@ -338,4 +338,71 @@ def test_nextjs_routes(hybrid_client):
     assert "Hoàn Tiền" in res_ref.text or "refund" in res_ref.text.lower()
 
 
+def test_auth_google_oauth_flow(hybrid_client, monkeypatch):
+    client, _, _, _ = hybrid_client
+
+    # 1. Missing access token
+    bad_req = client.post("/api/auth/google", json={})
+    assert bad_req.status_code == 400
+
+    # 2. Missing Supabase config
+    monkeypatch.setattr(config, "SUPABASE_URL", "")
+    monkeypatch.setattr(config, "SUPABASE_SERVICE_ROLE_KEY", "")
+    no_supabase = client.post("/api/auth/google", json={"access_token": "mock_token"})
+    assert no_supabase.status_code == 500
+
+    # 3. Successful Google Auth with mocked Supabase verification
+    monkeypatch.setattr(config, "SUPABASE_URL", "https://mock.supabase.co")
+    monkeypatch.setattr(config, "SUPABASE_SERVICE_ROLE_KEY", "mock_key")
+
+    from unittest.mock import MagicMock, patch
+
+    fake_db = {}
+
+    def fake_urlopen(req, *args, **kwargs):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        mock = MagicMock()
+        mock.__enter__.return_value = mock
+        mock.__exit__.return_value = None
+
+        if "/auth/v1/user" in url:
+            mock.read.return_value = b'{"id": "usr_123", "email": "creator@gmail.com"}'
+            return mock
+
+        if "accounts" in url:
+            unquoted = urllib.parse.unquote(url)
+            if req.get_method() == "GET":
+                if "creator@gmail.com" in unquoted and "creator@gmail.com" in fake_db:
+                    row = fake_db["creator@gmail.com"]
+                    mock.read.return_value = json.dumps([row]).encode("utf-8")
+                else:
+                    mock.read.return_value = b"[]"
+            elif req.get_method() == "POST":
+                body = json.loads(req.data.decode("utf-8"))
+                fake_db[body["email"]] = body
+                mock.read.return_value = json.dumps([body]).encode("utf-8")
+            return mock
+
+        mock.read.return_value = b"{}"
+        return mock
+
+    import json
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = client.post("/api/auth/google", json={"access_token": "valid_google_oauth_token"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        assert data["email"] == "creator@gmail.com"
+        assert data["token"].startswith("tk_")
+        assert data["free_remaining"] == 1
+        token = data["token"]
+
+        # 4. Subsequent login returns existing account
+        res2 = client.post("/api/auth/google", json={"access_token": "valid_google_oauth_token"})
+        assert res2.status_code == 200
+        data2 = res2.json()
+        assert data2["token"] == token
+        assert data2["email"] == "creator@gmail.com"
+
+
 

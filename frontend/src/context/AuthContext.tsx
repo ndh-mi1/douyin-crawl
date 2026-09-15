@@ -18,6 +18,7 @@ interface AuthContextType {
   closePayOSModal: () => void;
   login: (email: string, pass: string) => Promise<void>;
   register: (email: string, pass: string) => Promise<void>;
+  loginWithGoogle: () => void;
   logout: () => Promise<void>;
   refreshAccount: () => Promise<void>;
 }
@@ -49,6 +50,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash) {
+      const hash = window.location.hash.substring(1);
+      const params = new URLSearchParams(hash);
+      const accessToken = params.get("access_token");
+      if (accessToken) {
+        setIsLoading(true);
+        window.history.replaceState(null, "", window.location.pathname);
+        api.loginWithGoogle(accessToken)
+          .then(async (res) => {
+            if (res.token) {
+              setToken(res.token);
+              localStorage.setItem("douyin_account_token", res.token);
+              await refreshAccount(res.token);
+            }
+          })
+          .catch((err) => {
+            console.error("Google OAuth login error:", err);
+          })
+          .finally(() => {
+            setIsLoading(false);
+          });
+        return;
+      }
+    }
+
     const savedToken = localStorage.getItem("douyin_account_token");
     if (savedToken) {
       setToken(savedToken);
@@ -93,6 +119,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const loginWithGoogle = () => {
+    const supabaseUrl = "https://riazlpidizinxjaxtgup.supabase.co";
+    const redirectUrl = typeof window !== "undefined" ? window.location.origin + window.location.pathname : "https://douyintrans.vercel.app";
+    window.location.href = `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectUrl)}`;
+  };
+
   const logout = async () => {
     try {
       await api.logout();
@@ -122,6 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         closePayOSModal,
         login,
         register,
+        loginWithGoogle,
         logout,
         refreshAccount,
       }}
