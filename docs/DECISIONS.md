@@ -11,6 +11,87 @@ Format for new entries:
 
 ---
 
+## 2026-09-13 — Chuẩn Hóa & Đồng Bộ Hệ Thống Card UI (Loại Bỏ Lệch Tông Giấy Kem, Thêm Bento Tile)
+
+- **Decision:**
+  1. **Loại bỏ thẻ giấy kem (`.card-paper-spotlight` & `.double-bezel-paper`)**: Toàn bộ các card trên Landing page (4 Trụ Cột Kỹ Thuật, So Sánh Web vs Windows App, Bảng Giá 100k) được chuyển đồng bộ 100% sang nền tối sang trọng Dark Industrial Surface (`#131C18` / `#18362F` kết hợp hào quang Electric Lime `#C5F26E` và chữ Cream `#F2EFE6`).
+  2. **Khai báo chuẩn token `card` trong Tailwind CSS**: Thêm `card: { DEFAULT: "#131C18", deep: "#0F1613", hover: "#18241F", border: "rgba(255, 255, 255, 0.08)" }` vào `tailwind.config.ts`, khắc phục lỗi `bg-card` bị rỗng trên các trang điều khoản, bảo mật, hoàn tiền.
+  3. **Chuẩn hóa khối thông số kỹ thuật con (`.bento-tile`)**: Bổ sung class `.bento-tile` trong `globals.css` làm chuẩn mực chung cho các ô thông số bên trong card trên toàn bộ Landing page, Workspace Dịch lẻ, Quản lý kênh và Kho video.
+  4. **Đồng bộ Step [03] SubtitleCoverSlider**: Đổi container từ `bg-evergreen-dark` sang `card-spotlight` đồng bộ 100% với các bước [01]-[09] trong form Dịch lẻ.
+- **Reason:** Khắc phục triệt để hiện tượng lệch tông bàn cờ (checkerboard clash) khiến giao diện bị phân mảnh phong cách, đảm bảo visual focus duy nhất cho gói Featured 50k, và mang lại vẻ đẹp chuyên nghiệp, đồng nhất theo đúng chuẩn Industrial Editorial.
+- **Consequence:** Không còn thẻ màu kem chói mắt trên nền tối; toàn bộ giao diện từ Landing page đến 3 phân hệ chính (`/dich-le`, `/kenh`, `/kho-video`) đạt sự hài hòa, liền mạch tuyệt đối.
+
+---
+
+## 2026-09-07 — Supabase Dual-Driver, Auth Sync Admin API và Tiêu chuẩn Form UX Đăng ký / Đăng nhập
+
+- **Decision:**
+  1. **Dual-Driver Storage Architecture:** Sử dụng REST client thuần qua `urllib.request` trong `core/account_supabase.py` (zero external dependencies, bảo toàn dung lượng nhẹ cho app desktop). Tách biệt `auth.users` (quản lý danh tính đăng nhập trên GoTrue) và `public.accounts` (quản lý ví credit, lượt free, lịch sử job và hàm thủ tục ACID `consume_credit_atomic`). Tự động fallback 100% sang file JSON local khi offline hoặc không có biến môi trường Supabase.
+  2. **GoTrue Admin Sync:** Gọi endpoint `POST /auth/v1/admin/users` với quyền `service_role` và cờ `email_confirm: true` khi tạo tài khoản, giúp người dùng đăng ký là dùng được ngay mà không bị gián đoạn bởi luồng gửi email xác nhận.
+  3. **Tiêu chuẩn Form UX Đăng ký / Đăng nhập (`frontend/src/components/AuthModal.tsx`):**
+     - Email: kiểm tra regex sau khi blur (`onBlur`), không báo đỏ khi đang gõ ký tự đầu tiên. Khi gặp lỗi email đã tồn tại, hiển thị kèm nút chuyển thẳng sang tab Đăng nhập và điền sẵn email.
+     - Mật khẩu: bổ sung nút bật/tắt ẩn hiện `Eye`/`EyeOff`. Hiển thị checklist điều kiện thời gian thực (tối thiểu 6 ký tự, có số).
+     - Xác nhận mật khẩu: trường nhập và kiểm tra trùng khớp thời gian thực.
+     - Ràng buộc pháp lý: checkbox cam kết với link mở trực tiếp Điều khoản dịch vụ (`/terms`) và Chính sách bảo mật (`/privacy`).
+     - Chống spam: disable nút gửi và xoay vòng loading spinner trong lúc đang gọi API.
+- **Reason:** Tuân thủ mô hình Public Profiles chuẩn của Supabase, bảo đảm tính độc lập của bản cài đặt Windows Desktop offline, và nâng cao trải nghiệm người dùng đăng ký dịch vụ theo chuẩn SaaS hiện đại.
+- **Consequence:** Khách hàng đăng ký trên web có thể nhìn thấy ngay tài khoản trong tab Authentication của Supabase, quản lý credit an toàn chống race condition, và thao tác mượt mà không gặp rào cản form.
+
+---
+
+## 2026-09-05 — Chuyển đổi 100% Next.js, bảo mật app đóng gói và hệ thống ánh sáng Luminous Glow
+
+- **Decision:**
+  1. **Chuyển đổi hoàn toàn sang Next.js:** Xóa bỏ hoàn toàn file `webui_static/index.html` và cơ chế fallback trong `webui.py`. Backend FastAPI chỉ phục vụ các trang được export tĩnh từ `frontend/out/` (`/`, `/dich-le`, `/kenh`).
+  2. **Bảo mật mã nguồn App:** Script `scripts/package_windows_app.py` tự động biên dịch tất cả file `.py` (`webui.py`, `app.py`, `config.py`, và toàn bộ `core/`) sang bytecode `.pyc` trước khi đóng gói; loại bỏ thư mục công cụ phát triển `scripts/` khỏi zip phát hành.
+  3. **Hệ thống ánh sáng Luminous Glow:** Bổ sung hiệu ứng hào quang neon Electric Lime (`.glow-lime`, `.glow-lime-hover`), nút tối sang trọng (`.glow-dark-btn`), card có đèn rọi xuyên tâm (`.card-spotlight`, `.card-featured-glow`), và các dải sáng ambient mờ lớn (`blur-[150px]`) để giao diện nổi khối xúc giác cao cấp, không bị tối trơ trọi.
+- **Reason:** Đảm bảo trải nghiệm giao diện người dùng hiện đại, đồng bộ theo ngôn ngữ Industrial Editorial, tránh rò rỉ mã nguồn và công cụ benchmark nội bộ cho khách hàng cuối, đồng thời tối ưu hiệu suất tải trang bằng bản build tĩnh đã tối ưu của Next.js.
+- **Consequence:** Không còn nợ kỹ thuật duy trì song song 2 bản HTML và TSX. Mọi thay đổi UI trong tương lai chỉ cần thực hiện trong `frontend/src/` và chạy `npm run build`.
+
+---
+
+## 2026-09-05 — Kiến trúc Hybrid (Web MVP + Windows App) và tích hợp PayOS Credit
+
+- **Decision:** Tách sản phẩm thành 2 nhánh cùng dùng chung tài khoản & PayOS:
+  - **Đường A (Web):** Hàng đợi tuần tự 1 worker trên server, giới hạn thời lượng <180s, dải che kéo thả 0–1, 1 clip miễn phí, TTL 24h xóa file, disclaimer bắt buộc.
+  - **Đường B (Windows App):** Chạy local trên PC khách (không xếp hàng), khách tự cấu hình Gemini key và cookies Douyin trên máy họ (không gửi về server), trừ credit qua API có bảo đảm idempotent theo `job_id`.
+  - **Tài khoản & Credit:** Tách biệt `free_remaining` (lượt dùng thử) và `credits` (nạp qua PayOS). Gói PayOS 50k (20 clip) và 100k (50 clip). Webhook có xác thực chữ ký HMAC-SHA256 (`PAYOS_CHECKSUM_KEY`).
+  - **LLM Cascade:** Gemini 3.6 Flash → Flash-Lite → Groq/OpenRouter :free → MT.
+- **Reason:** Tối ưu bài toán chi phí hạ tầng và độ trễ. Khách muốn nhanh có thể tải App chạy máy họ mà không nghẽn server; khách ngại cài đặt có thể dùng Web với hàng đợi 1 worker.
+- **Consequence:** Cần thêm các endpoint quản lý tài khoản (`/api/account/*`), thanh toán PayOS (`/api/payment/*`), license client App (`/api/app/*`), và hàng đợi Web.
+
+---
+
+## 2026-08-31 — Chuẩn bị đăng Reels là một khâu riêng sau render (`core/thumbnail.py` + `core/splitter.py`)
+
+- **Decision:** Thêm khâu `publish` chạy **sau** `render`, gồm hai module phẳng trong `core/`: `thumbnail.py` (ảnh bìa) và `splitter.py` (băm đoạn 9:16). `pipeline._publish_prep` gọi cả hai, ghi kết quả vào `output/reels/<tên file>/` (`cover.jpg`, `part01.mp4`, `part02.mp4`…) và **không bao giờ** làm hỏng job: mọi lỗi chỉ ghi vào artifact `cover_error` / `split_error`. Bật/tắt bằng `THUMBNAIL_ENABLED` và `SPLIT_ENABLED`, **cả hai mặc định bật**.
+- **Reason:** Ranh giới trong `.cursor/rules/01-architecture.mdc` nói renderer chỉ lo mux/burn-in, nên nhồi vào `renderer.py` là sai chỗ. Đặt sau render vì cả hai khâu tiêu thụ **thành phẩm** (ảnh bìa phải là khung đã có phụ đề và tag; đoạn cắt phải là file người dùng sẽ đăng). Mặc định bật vì Reels chỉ nhận 3–90 giây, tức clip dài **hiện không đăng được**; nhưng khâu băm **không đụng** clip đã dưới 90 giây và đã đúng 9:16, nên clip ngắn không hề bị encode lại. Ảnh bìa chỉ tốn một file JPEG và vài lần trích khung, không encode video.
+- **Consequence:** `output/` giữ nguyên các MP4 cũ; mọi file mới nằm dưới `output/reels/`. Web UI thêm nút «Tải ảnh bìa» và «Đoạn 1/2…» trong danh sách video của kênh, cùng hai endpoint `/api/jobs/{id}/cover` và `/api/jobs/{id}/parts/{n}`. Clip 400 giây sẽ sinh 5–6 đoạn, tức nhiều file hơn trước; muốn tắt thì đặt `SPLIT_ENABLED=0`.
+
+## 2026-08-31 — Cắt theo mốc cue của phụ đề đã burn, không cắt mù; chỉ encode lại khi bắt buộc
+
+- **Decision:** `plan_split_points` chia clip thành các đoạn **đều nhau** (`n = ceil(thời lượng / SPLIT_TARGET_SECS=85`, trần cứng `SPLIT_MAX_SECS=90`), rồi kéo từng mốc cắt về điểm an toàn gần nhất theo thứ tự ưu tiên: giữa khoảng lặng hai cue → đúng mép một cue → (chỉ khi cả cửa sổ ±20 giây không có lấy một chỗ ngắt) cắt mù kèm cảnh báo log. Mốc cue lấy từ **danh sách cue đã dùng để dựng `subs.ass`** (lịch dub), không phải `transcript.json`. Về encode: đoạn nào bắt đầu **đúng một keyframe** thì `-c copy`, còn lại encode lại bằng encoder mà `core/encoder_probe.py` đã chọn.
+- **Reason:** Đo thật trên `output/7678922955501407488_vi.mp4`: keyframe cách nhau **8,53 giây** (256 khung). `-c copy` chỉ cắt được tại keyframe, nên nếu dùng copy cho mọi đoạn thì mốc cắt sẽ lệch tới 8,5 giây so với chỗ đã chọn — vừa rơi vào giữa câu vừa có thể vượt trần 90 giây. Chia đều thay vì "85 giây rồi phần thừa" vì lần chạy thật đầu tiên cho ra đoạn 89,4 giây kèm đuôi 4,7 giây, gần như không đăng được. Dùng lịch dub vì khi lồng tiếng, `subtitle_segments` (theo giọng đọc Việt) **khác** `transcript.json` (theo thoại Trung gốc); kiểm chứng cho thấy mốc lấy từ `transcript.json` rơi vào giữa một cue của `subs.ass`.
+- **Consequence:** Đoạn đầu thường được copy nguyên (bắt đầu ở 0 giây, luôn là keyframe) nên không mất chất lượng; các đoạn sau encode lại một lần. `SPLIT_ASPECT_MODE` mặc định **`pad`** chứ không `crop`: clip ngang bị crop về 9:16 sẽ mất phần lớn khung hình **và ăn vào phụ đề Việt đã burn ở đáy**; phần viền là bản phóng to làm mờ của chính khung hình nên đỡ xấu hơn viền đen. Clip của kênh hiện tại đều đã 720×1280 nên nhánh này chưa chạy trong thực tế.
+
+## 2026-08-31 — Ảnh bìa dùng Pillow (đã có sẵn), tiêu đề dịch từ tiêu đề Douyin
+
+- **Decision:** Vẽ bìa bằng **Pillow**, không dùng FFmpeg `drawtext`. Font chọn theo danh sách `THUMBNAIL_FONT_CANDIDATES` (Segoe UI Bold trước) và **phải qua kiểm tra thật**: `font_renders_vietnamese` so bitmap của `ế ữ ạ Đ` với bitmap của một codepoint không tồn tại; giống nhau nghĩa là ô vuông và font bị loại. Khung nền chọn bằng cách trích 6 khung rải theo thời lượng (bỏ 8% đầu/cuối) rồi chấm điểm bằng **độ lệch chuẩn độ sáng** cộng một phần độ sáng trung bình. Tiêu đề lấy từ **tiêu đề Douyin đã bỏ hashtag rồi dịch qua MT sẵn có**; hỏng hoặc rỗng thì lùi về câu phụ đề Việt đầu tiên.
+- **Reason:** `drawtext` không cho đo bề rộng chữ nên không thể tự xuống dòng theo bề rộng thật, và escape chuỗi tiếng Việt có dấu trong filter FFmpeg rất dễ hỏng. Pillow **đã nằm trong môi trường** (đi kèm Demucs/torchvision) nên đây không phải phụ thuộc mới — vẫn ghi vào `requirements.txt` vì nay có code phụ thuộc trực tiếp. Tiêu đề Douyin là câu "mồi" người sáng tạo gốc viết, hữu ích hơn câu thoại đầu tiên; hashtag thì phải bỏ vì dịch ra thành rác ("# Khoa học đại chúng # Kế hoạch chọ") — đây là lỗi phát hiện khi chạy thật.
+- **Consequence:** Bìa 1080×1920 giữ đúng tỉ lệ clip. Dải chữ ở đáy được làm mờ mạnh (bán kính ≈ w/26) và phủ đen 90% theo một dốc bão hoà nhanh — hai mức nhẹ hơn thử trước đó vẫn để **phụ đề Việt đã burn của chính clip hiện mờ mờ sau tiêu đề**. Tag kênh đặt **ngay trên tiêu đề** chứ không ở mép trên, vì mép trên đã có watermark burn sẵn và hai chữ chồng lên nhau trông cẩu thả (nhìn thấy khi tự xem ảnh). Nếu máy không có font nào dựng được dấu tiếng Việt thì khâu bìa báo lỗi rõ ràng thay vì xuất ảnh đầy ô vuông.
+
+## 2026-08-30 — Encoder render chọn bằng thăm dò thật; máy này dùng `h264_qsv`, không phải NVENC
+
+- **Decision:** Thêm `core/encoder_probe.py` và `OUTPUT_VIDEO_ENCODER=auto`. Chế độ `auto` thử lần lượt `h264_nvenc` → `h264_qsv` → `h264_amf` bằng một lần **encode thật** (`testsrc2`, 0,4 giây), chỉ nhận encoder nào sinh ra file khác rỗng, rồi lưu kết quả vào `temp/encoder_probe.json`; không encoder nào chạy được thì quay về `libx264`. Tham số chất lượng tách theo encoder: `libx264` giữ `-crf 20`, `h264_qsv` dùng `-global_quality 18 -preset slow`, `h264_nvenc` dùng `-rc vbr -cq 20 -b:v 0 -preset p6 -tune hq`.
+- **Reason:** Có tên trong `ffmpeg -encoders` không có nghĩa là chạy được. Máy này có **NVIDIA RTX 2050** nhưng `h264_nvenc` **hỏng**: bản FFmpeg 9.0 yêu cầu nvenc API 13.1 (driver 610 trở lên) trong khi driver đang cài là 576.52 chỉ cấp API 13.0, nên FFmpeg trả `Driver does not support the required nvenc API version`. Nếu chỉ đọc danh sách tên thì mỗi job sẽ chết ở phút thứ ba của khâu render. GPU tích hợp Intel UHD chạy `h264_qsv` bình thường. Mức `global_quality 18` chọn theo số đo SSIM trên đoạn 10 giây so với bản gần như không nén của **cùng** chuỗi filter: `libx264 -crf 20` đạt SSIM Y 0,9904; QSV ở 20 chỉ đạt 0,9889 (kém hơn); QSV ở 18 đạt 0,9909 (nhỉnh hơn). Quy tắc dự án là chất lượng thắng dung lượng.
+- **Consequence:** Render clip 71 giây giảm từ 90 giây xuống 60 giây trong pipeline thật (đo riêng khâu encode video: 65,4 giây xuống 31,4 giây). File nặng thêm khoảng 25% (19,2 MB lên 23,9 MB) — chấp nhận được để đăng Reels. Khi nào người dùng nâng driver NVIDIA lên 610 trở lên thì xoá `temp/encoder_probe.json`, lần chạy sau sẽ tự nhận NVENC. `OUTPUT_VIDEO_CODEC` cũ vẫn được tôn trọng nếu đặt khác `libx264`, nên không phá cấu hình sẵn có.
+
+## 2026-08-30 — Edge TTS gọi 4 câu một lúc; feed chạy 2 clip một lúc
+
+- **Decision:** `TTS_EDGE_CONCURRENCY=4` — `_synthesize_edge_batch` dùng `asyncio.Semaphore` thay cho vòng lặp tuần tự, mỗi câu vẫn ghi ra file riêng nên thứ tự và mốc thời gian do danh sách `items` quyết định chứ không do thứ tự trả về. `FEED_CONCURRENCY=2` — `run_channel_feed` sản xuất hai clip cùng lúc bằng `ThreadPoolExecutor`, kết quả trả về đúng thứ tự catalog; `_feed_lock` vẫn chặn chạy trùng toàn cục; `_record_channel_result` bọc trong `_state_lock` vì đó là read-modify-write trên cùng một file JSON.
+- **Reason:** Số đo ngày 2026-08-30. Edge TTS 10 câu: tuần tự 33,6 giây; song song 2 còn 5,5 giây; song song 4 còn 2,9 giây; song song 6 còn 2,2 giây. Mức 4 lấy gần hết phần lợi mà vẫn giữ nhịp gọi nhẹ cho một dịch vụ miễn phí. Chạy nhiều clip: một clip chạy riêng mất 247,8 giây, hai clip song song mất 380,4 giây trong khi làm lần lượt sẽ mất khoảng 495,6 giây, tức nhanh hơn 1,3 lần về sản lượng dù mỗi clip chậm đi khoảng 45%.
+- **Consequence:** Khâu TTS của clip 71 giây giảm từ 129 giây xuống 32 giây. Mức song song clip đặt 2 chứ không cao hơn vì ASR đã ăn hết nhân CPU và mỗi clip nạp một model Whisper `medium` riêng, máy chỉ có 16 GB RAM. Nếu Edge bắt đầu trả lỗi nhiều thì hạ `TTS_EDGE_CONCURRENCY`; nếu máy hết RAM thì đặt `FEED_CONCURRENCY=1`, cả hai đều là biến môi trường.
+
 ## 2026-08-29 — Liệt kê video của kênh bằng trình duyệt thật (Playwright), không phải yt-dlp
 
 - **Decision:** `discovery.list_account_videos` gọi `strategies/browser.py`: Chromium (Playwright) mở trang kênh với **profile bền** (`temp/douyin_browser`) + cookies người dùng đã export, để **chính trang web** gọi API `aweme/post` của Douyin, rồi đọc JSON đó từ event `response`. yt-dlp hạ xuống làm dự phòng. Bật/tắt bằng `DOUYIN_LIST_STRATEGY` (`browser` mặc định | `ytdlp`).
@@ -52,6 +133,14 @@ Format for new entries:
 - **Decision:** Shared `core/audio_mix.build_dub_mix_filter`: high-pass bed, compress TTS, **sidechain duck** music under speech, loudnorm **-16 LUFS**, AAC **192k / 48 kHz** on render.
 - **Reason:** Flat `amix` let BGM cover Vietnamese dialogue; low AAC bitrate dulled output.
 - **Consequence:** `mixer.py` + `renderer` duck path use same graph; tune via `MUSIC_BED_VOLUME`, `MIX_SIDECHAIN_DUCK`, `OUTPUT_AUDIO_BITRATE`.
+
+## 2026-09-11 — Tool Dịch Lẻ (Single-Video Pipeline) là Chuẩn Mực Cốt Lõi (Golden Baseline)
+
+- **Decision:** Đóng gói hoàn thiện công cụ Dịch Lẻ (`/dich-le`) thành bản phát hành tiêu chuẩn (`Douyin-Vi-App-Windows.zip`) kèm FFmpeg và tự động kiểm tra thư viện; đồng thời xác lập toàn bộ quy trình pipeline của Dịch Lẻ là **Golden Baseline (chuẩn mực cốt lõi)** của toàn bộ dự án.
+- **Reason:** Pipeline dịch lẻ đã được kiểm chứng thực tế 100% hoàn chỉnh: bóc tách Faster-Whisper, cascade polish Gemini Flash / Lite / MT, giọng đọc tự nhiên Edge TTS NamMinh, Ducking nhạc nền 22%, huy hiệu kênh tự động ở mép trên, và phụ đề tiếng Việt tự động căn chính giữa dải mờ che sub Trung (`cover_top`..`cover_bottom`). Mọi tính năng khác (quét kênh tự động, xử lý theo lô, auto-Reels, nạp credit PayOS) đều mở rộng và kế thừa trực tiếp từ pipeline này, tuyệt đối không tạo nhánh logic xử lý video riêng biệt.
+- **Consequence:** 
+  - `dist/Douyin-Vi-App-Windows.zip` được build tự động kèm `Chay-App.bat` thông minh (tự nạp `bin/ffmpeg.exe`, tự kiểm tra & cài đặt `requirements.txt` khi thiếu).
+  - Mọi module mở rộng (`core/channel_feed.py`, batch runners, schedulers) chỉ đóng vai trò phân phối việc (job dispatcher) vào `core/pipeline.py` mà không tự can thiệp render.
 
 ## 2026-08-27 — Phase 15: channel feed + Gemini polish + multi-page UI
 

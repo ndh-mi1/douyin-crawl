@@ -1,4 +1,4 @@
-"""Unit tests for job dirs / status JSON / pipeline orchestration."""
+﻿"""Unit tests for job dirs / status JSON / pipeline orchestration."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def test_run_pipeline_mocked_success(tmp_path: Path) -> None:
     def fake_translate(segs):
         return segments
 
-    def fake_subs(segs, ass, srt):
+    def fake_subs(segs, ass, srt, **_kw):
         Path(ass).write_text("ASS", encoding="utf-8")
         Path(srt).write_text("SRT", encoding="utf-8")
         return Path(ass).resolve(), Path(srt).resolve()
@@ -149,7 +149,7 @@ def test_gemini_failure_falls_back_to_the_plain_translation(
         Path(dest).write_bytes(b"RIFF")
         return Path(dest).resolve()
 
-    def fake_subs(segs, ass, srt):
+    def fake_subs(segs, ass, srt, **_kw):
         Path(ass).write_text("ASS", encoding="utf-8")
         Path(srt).write_text("SRT", encoding="utf-8")
         return Path(ass).resolve(), Path(srt).resolve()
@@ -291,7 +291,7 @@ def test_run_pipeline_pause_and_continue(tmp_path: Path) -> None:
     def fake_translate(segs):
         return translated
 
-    def fake_subs(segs, ass, srt):
+    def fake_subs(segs, ass, srt, **_kw):
         Path(ass).write_text("ASS", encoding="utf-8")
         Path(srt).write_text("SRT", encoding="utf-8")
         return Path(ass).resolve(), Path(srt).resolve()
@@ -382,7 +382,7 @@ def test_keep_music_falls_back_to_duck_when_demucs_fails(tmp_path: Path) -> None
     def fake_translate(segs, **kwargs):
         return translated
 
-    def fake_subs(segs, ass, srt):
+    def fake_subs(segs, ass, srt, **_kw):
         Path(ass).write_text("ASS", encoding="utf-8")
         Path(srt).write_text("SRT", encoding="utf-8")
         return Path(ass).resolve(), Path(srt).resolve()
@@ -461,7 +461,7 @@ def test_demucs_gets_full_bandwidth_audio_not_the_asr_track(tmp_path: Path) -> N
         Path(dest).write_bytes(b"RIFF")
         return DubTrackResult(path=Path(dest).resolve(), timed_segments=list(segs))
 
-    def fake_subs(segs, ass, srt):
+    def fake_subs(segs, ass, srt, **_kw):
         Path(ass).write_text("ASS", encoding="utf-8")
         Path(srt).write_text("SRT", encoding="utf-8")
         return Path(ass).resolve(), Path(srt).resolve()

@@ -89,6 +89,38 @@ def extract_douyin_url(text: str) -> str | None:
     return None
 
 
+def extract_douyin_urls(text: str) -> list[str]:
+    """
+    Return all unique real Douyin HTTP(S) URLs from a clean link, multi-line list,
+    or share paste, preserving appearance order.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return []
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    for match in _DOUYIN_URL_IN_TEXT_RE.finditer(raw):
+        candidate = _clean_candidate(match.group(0))
+        if _is_clean_douyin_http_url(candidate):
+            url = candidate
+        elif _is_clean_douyin_http_url(match.group(0).strip()):
+            url = match.group(0).strip().rstrip(".,;:!?")
+        else:
+            continue
+
+        if url and url not in seen:
+            seen.add(url)
+            found.append(url)
+
+    if not found and _is_clean_douyin_http_url(raw):
+        cleaned = _clean_candidate(raw) or raw
+        found.append(cleaned)
+
+    return found
+
+
 def is_douyin_url(value: str) -> bool:
     """True if ``value`` is (or contains) a Douyin HTTP(S) URL."""
     return extract_douyin_url(value) is not None

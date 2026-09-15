@@ -294,8 +294,22 @@ def test_missing_faster_whisper_import(sample_wav: Path) -> None:
         return real_import(name, *args, **kwargs)
 
     with patch("builtins.__import__", side_effect=guarded):
-        with pytest.raises(TranscriptionError, match="could not be imported"):
+        with pytest.raises(TranscriptionError, match="pip install faster-whisper"):
             holder.get_model()
+
+
+def test_blocked_dll_is_explained_instead_of_advising_a_reinstall() -> None:
+    """Smart App Control blocks PyAV's DLLs; reinstalling faster-whisper won't help."""
+    from core.transcriber import _import_failure_message
+
+    msg = _import_failure_message(
+        ImportError(
+            "DLL load failed while importing sidedata: "
+            "An Application Control policy has blocked this file."
+        )
+    )
+    assert "Smart App Control" in msg
+    assert 'av<18' in msg
 
 
 def test_auto_device_uses_cpu_when_cuda_probe_fails() -> None:

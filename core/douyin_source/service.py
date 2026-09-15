@@ -59,6 +59,7 @@ def ingest_douyin_url(
         if (
             skip_ingested
             and not force
+            and target.kind == "account"
             and meta.video_id
             and meta.video_id != "unknown"
             and was_ingested(meta.video_id, path=state)
@@ -67,6 +68,14 @@ def ingest_douyin_url(
             continue
         work = base / (meta.video_id or "item")
         work.mkdir(parents=True, exist_ok=True)
+
+        max_dur = config.MAX_VIDEO_DURATION_S
+        if max_dur > 0 and meta.duration_s is not None and meta.duration_s > max_dur:
+            raise DouyinSourceError(
+                f"Video Douyin dài {meta.duration_s:.1f}s, vượt quá giới hạn cho phép {max_dur:.0f}s "
+                f"(tối đa {int(max_dur // 60)} phút). Vui lòng chọn clip ngắn hơn."
+            )
+
         acquired = engine.acquire(meta, work_dir=work)
         if acquired.meta.video_id and acquired.meta.video_id != "unknown":
             mark_ingested(acquired.meta.video_id, path=state)
@@ -111,6 +120,14 @@ def acquire_video_meta(
     state = Path(state_path) if state_path else None
     work = base / (meta.video_id or "item")
     work.mkdir(parents=True, exist_ok=True)
+
+    max_dur = config.MAX_VIDEO_DURATION_S
+    if max_dur > 0 and meta.duration_s is not None and meta.duration_s > max_dur:
+        raise DouyinSourceError(
+            f"Video Douyin dài {meta.duration_s:.1f}s, vượt quá giới hạn cho phép {max_dur:.0f}s "
+            f"(tối đa {int(max_dur // 60)} phút). Vui lòng chọn clip ngắn hơn."
+        )
+
     acquired = engine.acquire(meta, work_dir=work)
     if acquired.meta.video_id and acquired.meta.video_id != "unknown":
         mark_ingested(acquired.meta.video_id, path=state)

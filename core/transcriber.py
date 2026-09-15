@@ -224,6 +224,34 @@ def _resolve_device_and_compute(
     return requested, compute
 
 
+def _import_failure_message(exc: BaseException) -> str:
+    """
+    Explain *why* faster-whisper would not load.
+
+    The common Windows case is not a missing package: Smart App Control blocks
+    PyAV's DLLs, and the generic "pip install" advice sends people the wrong way.
+    """
+    detail = str(exc)
+    if "Application Control policy" in detail or "blocked this file" in detail:
+        return (
+            "Windows Smart App Control đang chặn thư viện PyAV mà faster-whisper cần. "
+            "Hạ PyAV về bản được cho phép: pip install \"av<18\" "
+            "(hoặc tắt Smart App Control trong Windows Security). "
+            f"Chi tiết: {detail}"
+        )
+    if "DLL load failed" in detail:
+        return (
+            "Một thư viện native của faster-whisper không nạp được. "
+            "Thường do PyAV/CUDA runtime: thử pip install \"av<18\" "
+            "và kiểm tra Visual C++ Redistributable. "
+            f"Chi tiết: {detail}"
+        )
+    return (
+        "Không import được faster-whisper. Cài bằng: pip install faster-whisper. "
+        f"Chi tiết: {detail}"
+    )
+
+
 class WhisperModelHolder:
     """Load a faster-whisper model once per process (until reset)."""
 
@@ -289,13 +317,7 @@ class WhisperModelHolder:
             try:
                 from faster_whisper import WhisperModel
             except ImportError as exc:
-                raise TranscriptionError(
-                    "faster-whisper could not be imported "
-                    "(package missing or a native dependency failed to load). "
-                    "Install with: pip install faster-whisper. "
-                    "On Windows, prefer Python 3.11/3.12 if PyAV/DLL load fails. "
-                    f"Detail: {exc}"
-                ) from exc
+                raise TranscriptionError(_import_failure_message(exc)) from exc
             factory = WhisperModel
 
         logger.info(

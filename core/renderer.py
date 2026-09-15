@@ -10,8 +10,9 @@ from pathlib import Path
 
 import config
 from core.audio_mix import aac_output_args, build_dub_mix_filter
+from core.encoder_probe import encoder_quality_args, resolve_video_encoder
 from core.errors import RenderError, VideoInputError
-from core.ffmpeg_utils import require_ffmpeg
+from core.ffmpeg_utils import get_video_dimensions, require_ffmpeg
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +45,29 @@ def ffmpeg_ass_filter(subtitle_path: Path) -> str:
     return f"ass=filename='{_escaped_ass_filename(subtitle_path)}'"
 
 
+def cover_bar_ratio(video_size: tuple[int, int] | None = None) -> float:
+    """
+    How much of the frame bottom to frost over.
+
+    Douyin burns its Chinese subtitles around 68–76% of the height on vertical
+    clips, so a thin bottom strip leaves them showing next to our Vietnamese
+    line. Landscape clips put them much closer to the edge and a tall band
+    would swallow the picture, hence the two settings.
+    """
+    wide = bool(video_size and video_size[0] > video_size[1])
+    raw = config.COVER_BAR_HEIGHT_RATIO_WIDE if wide else config.COVER_BAR_HEIGHT_RATIO
+    return max(0.05, min(0.45, float(raw)))
+
+
 def build_video_filters(
     subtitle_path: Path,
     *,
     cover_old_subs: bool | None = None,
+    video_size: tuple[int, int] | None = None,
+    cover_top: float | None = None,
+    cover_bottom: float | None = None,
+    watermark_image: Path | str | None = None,
+    watermark_pos: str = "top_center",
 ) -> tuple[str, str]:
     """
     Build FFmpeg video filter args.
@@ -55,32 +75,76 @@ def build_video_filters(
     Returns:
         (mode, value) where mode is "-vf" or "-filter_complex".
 
-    When COVER_OLD_SUBS is enabled, blur the bottom band (real boxblur),
-    overlay it, then burn Vietnamese ASS — not a transparent black box.
+    When COVER_OLD_SUBS is enabled, blur the specified band (cover_top..cover_bottom)
+    or default bottom band, overlay it. If watermark_image is provided, overlay the
+    badge, then burn Vietnamese ASS.
     """
     ass = f"ass=filename='{_escaped_ass_filename(subtitle_path)}'"
-
     use_cover = cover_old_subs if cover_old_subs is not None else config.COVER_OLD_SUBS
-    if not use_cover:
+    has_badge = bool(watermark_image and Path(watermark_image).is_file())
+
+    if not use_cover and not has_badge:
         return "-vf", ass
 
-    ratio = max(0.05, min(0.45, float(config.COVER_BAR_HEIGHT_RATIO)))
+    if not use_cover and has_badge:
+        from core.watermark import build_badge_overlay_filter
+
+        badge_graph = build_badge_overlay_filter(
+            watermark_image,
+            video_size=video_size,
+            position=watermark_pos,
+            in_label="0:v",
+            out_label="with_badge",
+        )
+        graph = f"{badge_graph};[with_badge]{ass}[vout]"
+        return "-filter_complex", graph
+
     radius = max(1, int(config.COVER_BAR_BLUR_RADIUS))
     power = max(1, int(config.COVER_BAR_BLUR_POWER))
+    feather = max(0.01, min(0.08, float(config.COVER_BAR_FEATHER_RATIO)))
 
-    # Stack moderate boxblur passes for a strong "frosted" look without
-    # exceeding FFmpeg's radius < half-band-height limit on short clips.
-    # Chroma plane is half height (yuv420), so keep single-pass radius small.
-    passes = max(1, min(5, power // 3 or 1))
-    r = max(2, min(5, radius // 4 or 4))
-    blur_chain = ",".join([f"boxblur={r}:2"] * max(3, passes))
-    graph = (
-        f"[0:v]split[base][tmp];"
-        f"[tmp]crop=iw:ih*{ratio}:0:ih-ih*{ratio},"
-        f"{blur_chain}[blur];"
-        f"[base][blur]overlay=0:H-h[covered];"
-        f"[covered]{ass}[vout]"
-    )
+    if cover_top is not None and cover_bottom is not None:
+        c_top = max(0.0, min(0.98, float(cover_top)))
+        c_bottom = max(c_top + 0.02, min(1.0, float(cover_bottom)))
+        h_ratio = c_bottom - c_top
+
+        passes = max(3, min(6, power // 2 or 3))
+        band_px = max(16, int(720 * h_ratio))
+        r = max(2, min(band_px // 6, radius // 3 or 8))
+        blur_chain = ",".join([f"boxblur={r}:2"] * max(3, passes))
+
+        cover_part = (
+            f"[0:v]split=2[base][hard];"
+            f"[hard]crop=iw:ih*{h_ratio:.4f}:0:ih*{c_top:.4f},{blur_chain}[hardbar];"
+            f"[base][hardbar]overlay=0:H*{c_top:.4f}[covered]"
+        )
+    else:
+        ratio = cover_bar_ratio(video_size)
+        passes = max(3, min(6, power // 2 or 3))
+        band_px = max(16, int(720 * ratio))
+        r = max(2, min(band_px // 6, radius // 3 or 8))
+        blur_chain = ",".join([f"boxblur={r}:2"] * max(3, passes))
+
+        cover_part = (
+            f"[0:v]split=2[base][hard];"
+            f"[hard]crop=iw:ih*{ratio}:0:ih-ih*{ratio},{blur_chain}[hardbar];"
+            f"[base][hardbar]overlay=0:H-h[covered]"
+        )
+
+    if has_badge:
+        from core.watermark import build_badge_overlay_filter
+
+        badge_graph = build_badge_overlay_filter(
+            watermark_image,
+            video_size=video_size,
+            position=watermark_pos,
+            in_label="covered",
+            out_label="with_badge",
+        )
+        graph = f"{cover_part};{badge_graph};[with_badge]{ass}[vout]"
+    else:
+        graph = f"{cover_part};[covered]{ass}[vout]"
+
     return "-filter_complex", graph
 
 
@@ -88,9 +152,22 @@ def _video_graph_to_vout(
     subtitle_path: Path,
     *,
     cover_old_subs: bool | None = None,
+    video_size: tuple[int, int] | None = None,
+    cover_top: float | None = None,
+    cover_bottom: float | None = None,
+    watermark_image: Path | str | None = None,
+    watermark_pos: str = "top_center",
 ) -> str:
     """Return a filter_complex fragment that ends with [vout]."""
-    mode, value = build_video_filters(subtitle_path, cover_old_subs=cover_old_subs)
+    mode, value = build_video_filters(
+        subtitle_path,
+        cover_old_subs=cover_old_subs,
+        video_size=video_size,
+        cover_top=cover_top,
+        cover_bottom=cover_bottom,
+        watermark_image=watermark_image,
+        watermark_pos=watermark_pos,
+    )
     if mode == "-filter_complex":
         return value
     return f"[0:v]{value}[vout]"
@@ -110,8 +187,13 @@ def render_subtitle(
     crf: int | None = None,
     copy_audio: bool = True,
     cover_old_subs: bool | None = None,
+    cover_top: float | None = None,
+    cover_bottom: float | None = None,
+    watermark_image: Path | str | None = None,
+    watermark_pos: str = "top_center",
     on_heartbeat: Callable[[], None] | None = None,
 ) -> Path:
+
     """
     Burn ASS subtitles into a video and write an H.264 MP4.
 
@@ -162,9 +244,15 @@ def render_subtitle(
     destination.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_path = require_ffmpeg()
 
-    vcodec = video_codec or config.OUTPUT_VIDEO_CODEC
     acodec = audio_codec or config.OUTPUT_AUDIO_CODEC
     quality = config.OUTPUT_CRF if crf is None else crf
+    if video_codec:
+        vcodec = video_codec
+    elif (config.OUTPUT_VIDEO_CODEC or "libx264").strip().lower() != "libx264":
+        vcodec = config.OUTPUT_VIDEO_CODEC
+    else:
+        vcodec = resolve_video_encoder()
+    quality_args = encoder_quality_args(vcodec, int(quality))
 
     ovol = (
         config.DUB_ORIGINAL_VOLUME
@@ -174,6 +262,12 @@ def render_subtitle(
     dvol = config.DUB_TTS_VOLUME if dub_volume is None else float(dub_volume)
     ovol = max(0.0, min(2.0, ovol))
     dvol = max(0.0, min(2.0, dvol))
+
+    try:
+        frame_size: tuple[int, int] | None = get_video_dimensions(video)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Frame size probe failed (%s); assuming a vertical clip.", exc)
+        frame_size = None
 
     cmd: list[str] = [
         ffmpeg_path,
@@ -188,7 +282,15 @@ def render_subtitle(
         cmd.extend(["-i", str(dub.resolve())])
 
     if mix_with_original and dub is not None:
-        vgraph = _video_graph_to_vout(subtitle, cover_old_subs=cover_old_subs)
+        vgraph = _video_graph_to_vout(
+            subtitle,
+            cover_old_subs=cover_old_subs,
+            video_size=frame_size,
+            cover_top=cover_top,
+            cover_bottom=cover_bottom,
+            watermark_image=watermark_image,
+            watermark_pos=watermark_pos,
+        )
         agraph = build_dub_mix_filter(ovol, dvol)
         cmd.extend(
             [
@@ -200,8 +302,7 @@ def render_subtitle(
                 "[aout]",
                 "-c:v",
                 vcodec,
-                "-crf",
-                str(quality),
+                *quality_args,
                 "-pix_fmt",
                 "yuv420p",
                 "-movflags",
@@ -214,7 +315,13 @@ def render_subtitle(
         )
     else:
         filter_flag, filter_value = build_video_filters(
-            subtitle, cover_old_subs=cover_old_subs
+            subtitle,
+            cover_old_subs=cover_old_subs,
+            video_size=frame_size,
+            cover_top=cover_top,
+            cover_bottom=cover_bottom,
+            watermark_image=watermark_image,
+            watermark_pos=watermark_pos,
         )
         cmd.extend(
             [
@@ -222,8 +329,7 @@ def render_subtitle(
                 filter_value,
                 "-c:v",
                 vcodec,
-                "-crf",
-                str(quality),
+                *quality_args,
                 "-pix_fmt",
                 "yuv420p",
                 "-movflags",

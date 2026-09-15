@@ -2,11 +2,11 @@
 
 ## PROJECT NAME
 
-**douyin** (Vietnamese video translation & dubbing)
+**douyintrans** (Nền tảng dịch thuật & lồng tiếng video Douyin sang tiếng Việt chuẩn xịn)
 
 ## PROJECT PURPOSE
 
-Build a Windows tool that **ingests Douyin** (channel/account/video URLs), then produces a **high-quality** Vietnamese-subtitled and dubbed MP4.
+Build a Windows tool and Web application that **ingests Douyin** (channel/account/video URLs), then produces a **high-quality** Vietnamese-subtitled and dubbed MP4.
 
 MVP path:
 
@@ -33,15 +33,24 @@ Demucs keep-music is **opt-in only** (user decision 2026-08-28): its bed sounded
 
 | Item | Reality |
 |------|---------|
-| Phase | **0–15** (channel feed + Gemini polish in progress) |
-| Working e2e | **#/kenh/<id>** chạy kênh + **#/dich-le** dịch link lẻ → MT → Gemini → MP4 |
-| Web UI | **douyin-crawl** — landing `#/kenh` là menu thẻ kênh (+ Thêm kênh); `#/kenh/<id>` = tool riêng + hàng đợi + MP4 (nút Tải để đăng Reels); `#/dich-le` = link lẻ |
-| Feed | **Đa kênh, tối đa 5** (`FEED_MAX_CHANNELS`), **mỗi kênh có cấu hình riêng** (tên, clip/ngày, âm thanh, preset, Gemini), con trỏ riêng, lỗi cô lập; API `/api/channels` |
-| Quality defaults | Preset Xịn mặc định; 9:16 ASS; MT context; **dub-over (`duck`) mặc định**, bed 0.22 / dub 1.12; Edge NamMinh `+0%` (bỏ `-5%` vì dub tụt sau thoại gốc); Gemini nhận ngân sách ký tự theo thời lượng cue |
+| Phase | **18.7** (Chuẩn hóa thương hiệu douyintrans, Thiết kế Logo mới, Tách 3 phân hệ độc lập /dich-le, /kenh, /kho-video, Đóng gói Windows App) |
+| Brand | **douyintrans**: Đồng bộ toàn bộ Navbar, Footer, Meta title, Landing page, Điều khoản, Bảo mật, Hoàn tiền và Windows App |
+| Working e2e | **#/dich-le** (Golden Baseline: Douyin URL → Whisper → Gemini Polish → Edge TTS NamMinh → Ducking 22% → Sub căn giữa thanh mờ → Capsule Badge → MP4); **#/kenh** (Brand Profile Manager); **#/kho-video** (Video Library & Reels Gallery) |
+| Web UI | **100% Next.js App Router** — Landing `/` (Live Demo video 9:16 + Tech Specs + PayOS Pricing); `/dich-le` = Workspace dịch lẻ; `/kenh` = Quản lý thẻ kênh; `/kho-video` = Kho video thành phẩm; `/terms`, `/privacy`, `/refund` |
+| Pipeline Core | **Dịch Lẻ là Golden Baseline bất biến**: Toàn bộ luồng xử lý video (che sub kéo thả, sub tự động căn giữa thanh mờ, capsule badge, ducking 22%) đã được kiểm chứng chuẩn chỉ; mọi tính năng mở rộng (kênh, batch, scheduler) kế thừa trực tiếp từ đây |
+| Packaging | **Portable Windows App**: `dist/douyintrans-App-Windows.zip` (~205.8 MB) kèm `bin/ffmpeg.exe`, `.pyc` bảo mật, và `Chay-App.bat` tự động kiểm tra/cài đặt `requirements.txt` khi thiếu |
+| Startup Clean | **Tắt auto-cào khi mở app**: `FEED_SCHEDULER_ENABLED = False`, xóa bỏ `_feed_scheduler_startup` khỏi FastAPI, giải phóng 100% tài nguyên máy |
+| Review Gate | **Xóa bỏ hoàn toàn `pause_for_review`**: Pipeline chạy 1 mạch 100% tới `done`, không bị dừng ở trạng thái `waiting_review` |
+| Subtitles | **Căn giữa thanh mờ**: Tự động tính toán tọa độ `MarginV` theo `cover_top` và `cover_bottom` để phụ đề tiếng Việt luôn nằm chính giữa dải mờ che sub Trung |
+| Gemini BYOK | Khách tự nạp key cá nhân: chi phí siêu rẻ ~**5,3 VNĐ/clip** (hoặc 0đ với Free tier 1.500 req/ngày). Nếu hết token/tiền, **tự động fallback sang Cascade MT**, video vẫn hoàn thành bình thường |
+| PyAV | Ghim `av<18`: Smart App Control chặn DLL bản 18.x làm faster-whisper không import được |
+| Watermark | Capsule Badge phong cách viên thuốc ở mép trên: `[ (Avatar tròn) @handle ]` tạo bằng Pillow, không che sub |
+| Quality defaults | Preset Xịn mặc định; 9:16 ASS; MT context; **dub-over (`duck`) mặc định**, bed 0.22 / dub 1.12; Edge NamMinh `+0%`; Gemini nhận ngân sách ký tự theo thời lượng cue |
+| Tốc độ | Edge TTS 4 luồng (`TTS_EDGE_CONCURRENCY`), render `h264_qsv` chọn bằng thăm dò thật (`core/encoder_probe.py`), feed 2 clip cùng lúc (`FEED_CONCURRENCY`). Clip 71 s: 439 s → 309 s |
 | ASR device | CPU. CUDA gated behind a real decode probe (`core/cuda_probe.py`); this machine lacks `cublas64_12.dll` |
-| Known ops | Cookies: `temp/douyin_cookies.txt` (extension export); `/note/` URLs rejected; dedupe → tick Tải lại |
-| Channel listing | **Playwright Chromium** đọc JSON của chính trang kênh (yt-dlp không còn extractor trang user; HTTP thuần bị captcha). Cài một lần: `python -m playwright install chromium`. Profile bền `temp/douyin_browser`; captcha → mở cửa sổ cho người dùng tự xác minh |
-| Not implemented | Auto Facebook upload; paid APIs |
+| Channel listing | **Playwright Chromium** đọc JSON của chính trang kênh. Profile bền `temp/douyin_browser`; captcha → mở cửa sổ cho người dùng tự xác minh |
+| Reels prep | Sau render có khâu `publish`: **ảnh bìa** (`core/thumbnail.py`, Pillow) + **băm đoạn 3–90 s 9:16** (`core/splitter.py`). Clip dưới 90s và đúng 9:16 giữ nguyên |
+| Not implemented | Auto Facebook upload; paid cloud rendering workers (hiện tại ưu tiên Desktop App) |
 | Docs truth | `docs/` + `.cursor/rules/`. |
 
 Do **not** invent completed features. Do **not** mark phases done without verification.
@@ -88,7 +97,7 @@ Then inspect existing code under `app.py`, `config.py`, `core/`, `tests/` before
 |------|------|
 | `app.py` | CLI entry |
 | `webui.py` | Local FastAPI UI (127.0.0.1) |
-| `webui_static/index.html` | UI markup/CSS/JS |
+| `frontend/` | Next.js UI (App router, static export to `frontend/out`) |
 | `scripts/launch_webui.ps1` | Desktop launcher |
 | `assets/app.ico` | App icon |
 | `config.py` | Env-overridable settings |

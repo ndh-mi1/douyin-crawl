@@ -27,8 +27,11 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config, "JOBS_DIR", jobs)
     monkeypatch.setattr(config, "OUTPUT_DIR", out)
     monkeypatch.setattr(config, "TEMP_DIR", tmp_path / "temp")
+    monkeypatch.setattr(config, "PUBLISH_DIR", out / "reels")
     monkeypatch.setattr(webui.config, "JOBS_DIR", jobs)
     monkeypatch.setattr(webui.config, "OUTPUT_DIR", out)
+    monkeypatch.setattr(webui.config, "TEMP_DIR", tmp_path / "temp")
+    monkeypatch.setattr(webui.config, "PUBLISH_DIR", out / "reels")
 
     app = webui.create_app()
     with TestClient(app) as test_client:
@@ -235,6 +238,58 @@ def test_channel_crud_api(client, tmp_path, monkeypatch) -> None:
     assert test_client.delete(f"/api/channels/{channel_id}").status_code == 200
     assert test_client.get("/api/channels").json()["channels"] == []
     assert test_client.get(f"/api/channels/{channel_id}").status_code == 404
+
+
+def test_delete_channel_removes_its_videos(client, tmp_path, monkeypatch) -> None:
+    import core.channel_feed as feed
+    import webui
+    from core.pipeline import JobStatus, write_status
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    test_client, jobs, out = client
+    publish = out / "reels"
+    publish.mkdir(exist_ok=True)
+    monkeypatch.setattr(config, "PUBLISH_DIR", publish)
+    monkeypatch.setattr(webui.config, "PUBLISH_DIR", publish)
+
+    created = test_client.post(
+        "/api/channels",
+        json={"url": "https://www.douyin.com/user/AAA", "name": "Kênh A"},
+    )
+    channel_id = created.json()["id"]
+
+    mp4 = out / "clip1_vi.mp4"
+    mp4.write_bytes(b"MP4")
+    job_dir = jobs / "job-clip1"
+    job_dir.mkdir()
+    write_status(
+        job_dir / "status.json",
+        JobStatus(
+            job_id="job-clip1",
+            status="done",
+            stage="done",
+            progress=100.0,
+            output=str(mp4),
+            artifacts={"feed_channel_id": channel_id, "douyin_video_id": "clip1"},
+        ),
+    )
+    feed.save_feed_state(
+        feed.FeedState(
+            channels={
+                channel_id: feed.ChannelProgress(catalog=[{"video_id": "clip1"}])
+            }
+        )
+    )
+
+    resp = test_client.delete(f"/api/channels/{channel_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["deleted"]["outputs"] >= 1
+    assert body["deleted"]["jobs"] >= 1
+    assert not mp4.is_file()
+    assert not job_dir.is_dir()
+    assert test_client.get("/api/library?channel_id=" + channel_id).json()["items"] == []
 
 
 def test_add_channel_refuses_beyond_the_cap(client, tmp_path, monkeypatch) -> None:
@@ -542,6 +597,90 @@ def test_library_lists_done_job(client) -> None:
     assert any(it["job_id"] == job_id and it["output_ready"] for it in items)
 
 
+def _done_job_with_reels_assets(jobs: Path, out: Path, job_id: str) -> tuple[Path, Path]:
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    output = out / f"{job_id}.mp4"
+    output.write_bytes(b"mp4")
+    reels = out / "reels" / job_id
+    reels.mkdir(parents=True)
+    cover = reels / "cover.jpg"
+    cover.write_bytes(b"\xff\xd8\xff\xe0jpegdata")
+    part = reels / "part01.mp4"
+    part.write_bytes(b"partdata")
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="done",
+            stage="done",
+            progress=100.0,
+            input="x.mp4",
+            output=str(output),
+            artifacts={
+                "cover": str(cover),
+                "cover_title": "Vòng tay ngọc từ xương cừu",
+                "parts": f'["{part.as_posix()}"]',
+            },
+        ),
+    )
+    return cover, part
+
+
+def test_library_offers_the_cover_and_the_reels_parts(client) -> None:
+    test_client, jobs, out = client
+    _done_job_with_reels_assets(jobs, out, "reelsjob1")
+
+    items = test_client.get("/api/library").json()["items"]
+    item = next(it for it in items if it["job_id"] == "reelsjob1")
+
+    assert item["cover_ready"] is True
+    assert item["cover_url"] == "/api/jobs/reelsjob1/cover"
+    assert [p["index"] for p in item["parts"]] == [1]
+
+
+def test_the_cover_and_part_files_can_be_downloaded(client) -> None:
+    test_client, jobs, out = client
+    _done_job_with_reels_assets(jobs, out, "reelsjob2")
+
+    cover = test_client.get("/api/jobs/reelsjob2/cover")
+    assert cover.status_code == 200
+    assert cover.headers["content-type"] == "image/jpeg"
+
+    part = test_client.get("/api/jobs/reelsjob2/parts/1")
+    assert part.status_code == 200
+    assert part.content == b"partdata"
+
+    assert test_client.get("/api/jobs/reelsjob2/parts/9").status_code == 404
+
+
+def test_a_job_without_reels_assets_reports_none(client) -> None:
+    test_client, jobs, out = client
+    job_id = "plainjob"
+    root = jobs / job_id
+    root.mkdir(parents=True)
+    output = out / "plain.mp4"
+    output.write_bytes(b"mp4")
+    write_status(
+        root / "status.json",
+        JobStatus(
+            job_id=job_id,
+            status="done",
+            stage="done",
+            progress=100.0,
+            output=str(output),
+        ),
+    )
+
+    items = test_client.get("/api/library").json()["items"]
+    item = next(it for it in items if it["job_id"] == job_id)
+
+    assert item["cover_ready"] is False
+    assert item["cover_url"] is None
+    assert item["parts"] == []
+    assert test_client.get(f"/api/jobs/{job_id}/cover").status_code == 404
+
+
 def test_library_marks_stale_running_job(client) -> None:
     test_client, jobs, _ = client
     job_id = "stalejob1"
@@ -659,3 +798,76 @@ def test_feed_api(client) -> None:
     with patch("core.channel_feed.run_channel_feed", return_value={"status": "disabled"}):
         res3 = test_client.post("/api/feed/run", data={"force": "false"})
     assert res3.status_code == 200
+
+    with patch(
+        "core.channel_feed.run_channel_feed",
+        return_value={
+            "status": "busy",
+            "message": "Feed đang chạy (Dáng Đẹp Mỗi Ngày).",
+            "busy_channel": "Dáng Đẹp Mỗi Ngày",
+        },
+    ):
+        busy = test_client.post("/api/feed/run", data={"force": "true"})
+    assert busy.status_code == 409
+    body = busy.json()
+    assert "Dáng" in body["detail"]["message"]
+
+
+def test_library_move_and_delete(client) -> None:
+    test_client, jobs, out = client
+
+    # Create a dummy completed job
+    job_id = "test_job_123"
+    (jobs / job_id).mkdir(parents=True, exist_ok=True)
+    out_video = out / f"{job_id}.mp4"
+    out_video.write_bytes(b"dummy mp4 content")
+    status = JobStatus(
+        job_id=job_id,
+        status="done",
+        stage="done",
+        progress=100.0,
+        input="dummy.mp4",
+        output=str(out_video),
+        artifacts={"channel_id": "ch_a", "channel_name": "Channel A", "douyin_title": "Video 1"},
+    )
+    write_status(jobs / job_id / "status.json", status)
+
+    # Check list library
+    res = test_client.get("/api/library")
+    assert res.status_code == 200
+    items = res.json()["items"]
+    assert any(x["job_id"] == job_id for x in items)
+
+    # Filter by channel
+    res_ch_a = test_client.get("/api/library?channel_id=ch_a")
+    assert len(res_ch_a.json()["items"]) == 1
+
+    res_ch_b = test_client.get("/api/library?channel_id=ch_b")
+    assert len(res_ch_b.json()["items"]) == 0
+
+    # Move to channel B
+    res_move = test_client.post(
+        f"/api/library/{job_id}/move",
+        json={"channel_id": "ch_b", "channel_name": "Channel B"},
+    )
+    assert res_move.status_code == 200
+    assert res_move.json()["channel_id"] == "ch_b"
+
+    res_ch_b2 = test_client.get("/api/library?channel_id=ch_b")
+    assert len(res_ch_b2.json()["items"]) == 1
+
+    # Delete library item
+    res_del = test_client.delete(f"/api/library/{job_id}")
+    assert res_del.status_code == 200
+    assert not (jobs / job_id).exists()
+    assert not out_video.exists()
+
+
+def test_html_routes(client) -> None:
+    test_client, _, _ = client
+    for path in ["/", "/dich-le", "/kenh", "/kho-video"]:
+        res = test_client.get(path)
+        assert res.status_code == 200
+        assert "<html" in res.text.lower()
+
+

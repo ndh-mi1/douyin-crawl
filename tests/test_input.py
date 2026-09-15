@@ -100,6 +100,7 @@ def test_local_file_source_refuses_overwrite(sample_video: Path, tmp_path: Path)
 def test_find_ffmpeg_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     find_ffmpeg.cache_clear()
     monkeypatch.setattr("core.ffmpeg_utils.shutil.which", lambda _name: None)
+    monkeypatch.setattr("core.ffmpeg_utils.get_bundled_ffmpeg", lambda: None)
     with pytest.raises(FFmpegError, match="not found"):
         find_ffmpeg()
     find_ffmpeg.cache_clear()

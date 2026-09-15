@@ -2,35 +2,76 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
+import config
 from core.errors import FFmpegError
+
+
+def get_bundled_ffmpeg() -> str | None:
+    """Return path to bundled ffmpeg if present."""
+    bin_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    local_bin = Path(config.PROJECT_ROOT) / "bin" / bin_name
+    if local_bin.is_file():
+        return str(local_bin.resolve())
+    return None
+
+
+def get_bundled_ffprobe() -> str | None:
+    """Return path to bundled ffprobe if present."""
+    bin_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+    local_bin = Path(config.PROJECT_ROOT) / "bin" / bin_name
+    if local_bin.is_file():
+        return str(local_bin.resolve())
+    return None
 
 
 @lru_cache(maxsize=1)
 def find_ffmpeg() -> str:
-    """Return path to the ffmpeg executable, or raise FFmpegError."""
+    """Return path to the ffmpeg executable, checking local bin first, then PATH."""
+    # 1. Environment variable override
+    env_path = os.getenv("FFMPEG_PATH")
+    if env_path and Path(env_path).is_file():
+        return str(Path(env_path).resolve())
+
+    # 2. Local bundled bin/ directory in project root
+    bundled = get_bundled_ffmpeg()
+    if bundled:
+        return bundled
+
+    # 3. System PATH
     path = shutil.which("ffmpeg")
     if not path:
         raise FFmpegError(
-            "FFmpeg was not found on PATH. "
-            "Install FFmpeg for Windows and ensure `ffmpeg` is available in a new terminal. "
-            "Example (winget): winget install Gyan.FFmpeg"
+            "FFmpeg was not found on PATH or in the app's bin/ folder. "
+            "Install FFmpeg for Windows or place ffmpeg.exe into the bin/ folder."
         )
     return path
 
 
 @lru_cache(maxsize=1)
 def find_ffprobe() -> str:
-    """Return path to ffprobe, or raise FFmpegError."""
+    """Return path to ffprobe, checking local bin first, then PATH."""
+    # 1. Environment variable override
+    env_path = os.getenv("FFPROBE_PATH")
+    if env_path and Path(env_path).is_file():
+        return str(Path(env_path).resolve())
+
+    # 2. Local bundled bin/ directory in project root
+    bundled = get_bundled_ffprobe()
+    if bundled:
+        return bundled
+
+    # 3. System PATH
     path = shutil.which("ffprobe")
     if not path:
         raise FFmpegError(
-            "ffprobe was not found on PATH. "
-            "Install a full FFmpeg build that includes ffprobe."
+            "ffprobe was not found on PATH or in the app's bin/ folder. "
+            "Install a full FFmpeg build that includes ffprobe or place ffprobe.exe into bin/."
         )
     return path
 

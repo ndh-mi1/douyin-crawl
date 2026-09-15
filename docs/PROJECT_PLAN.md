@@ -164,9 +164,94 @@ Douyin Source → Channel/Account discovery → Video discovery
 
 ---
 
+## Phase 15 — Channel feed & quality tuning
+
+**Goal:** Quét kênh tự động hàng ngày (3-4 video), UI quản lý thẻ kênh, duck mix, dải mờ che sub gốc.
+**Status:** COMPLETE (2026-08-30).
+
+---
+
+## Phase 16 — Browser listing & Whisper hallucination filters
+
+**Goal:** Dùng Playwright Chromium đọc JSON danh sách video Douyin của trang cá nhân; lọc ảo giác Whisper khi video không lời.
+**Status:** COMPLETE (2026-08-30).
+
+---
+
+## Phase 17 — Hybrid Architecture: Web MVP & Windows App + PayOS
+
+**Goal:** Thương mại hóa công cụ dưới mô hình Hybrid:
+1. **Đường Web:** Máy chủ xử lý, hàng đợi 1 worker, <180s, dải che kéo thả 0-1, 1 clip miễn phí, TTL 24h xóa file, disclaimer bắt buộc.
+2. **Đường Windows App:** Khách chạy local, không chờ hàng đợi, khách tự điền Gemini key / Douyin cookie, output lưu tại máy khách.
+3. **Thanh toán chung:** PayOS gói 50k (20 clip) & 100k (50 clip), webhook có chữ ký HMAC-SHA256, trừ credit idempotent theo `job_id`.
+4. **Cascade polish:** Gemini 3.6 Flash → Flash-Lite → Groq/OpenRouter :free → MT.
+
+**Status:** COMPLETE (2026-09-05) — Xem chi tiết `docs/PROGRESS.md`.
+
+---
+
+## Phase 18 — Pure Next.js Frontend, Luminous Glow System & App Hardening
+
+**Goal:** Tối ưu hóa UI/UX và bảo mật sản phẩm:
+1. **100% Next.js:** Xóa hoàn toàn file HTML cũ `webui_static/index.html`. Backend chỉ phục vụ các trang tĩnh export từ Next.js.
+2. **Luminous Glow System:** Hiệu ứng phát quang Electric Lime, nút tối sang trọng, thẻ có spotlight xuyên tâm, ambient background auras.
+3. **Bảo mật Windows App:** Biên dịch `.py` sang bytecode `.pyc`, loại bỏ công cụ dev `scripts/` khỏi zip phát hành.
+4. **Logo nhận diện mới:** Thiết kế monogram "DT" chuẩn Industrial Editorial.
+
+**Status:** COMPLETE (2026-09-05).
+
+---
+
+## Phase 18.5 — Hoàn Thiện Tool Dịch Lẻ (Golden Baseline) & Đóng Gói Windows App
+
+**Goal:** Chuẩn hóa toàn bộ pipeline Dịch Lẻ làm tiêu chuẩn vàng bất biến cho toàn hệ thống:
+1. **Phụ đề căn chính giữa thanh mờ:** Tự động tính toán `MarginV` theo `cover_top`..`cover_bottom` để sub Việt luôn nằm chính giữa dải mờ che sub Trung.
+2. **Loại bỏ Review Gate:** Xóa bỏ `pause_for_review`, pipeline chạy mượt 100% không bị treo ở `waiting_review`.
+3. **Tắt cào ngầm:** Tắt `FEED_SCHEDULER_ENABLED = False`, không auto cào khi mở app.
+4. **Gắn Video Mẫu lên Landing Page:** Khung player 9:16 smartphone trực tiếp tại `/` kèm thông số kỹ thuật (Ducking 22%, NamMinh +0%, Capsule badge).
+5. **Đóng gói Windows App:** `Douyin-Vi-App-Windows.zip` kèm FFmpeg và auto-install requirements.
+6. **Token Economics:** Phân tích chi phí BYOK Gemini (~5,3 đ/clip) và cơ chế tự động Fallback sang Cascade MT nếu hết token/hạn mức.
+
+**Status:** COMPLETE (2026-09-12) — 314/314 tests PASSED.
+
+---
+
+## Phase 18.6 (KẾ HOẠCH PHIÊN TỚI) — Nâng Cấp & Đồng Bộ Tab "Quản Lý Kênh" (`/kenh`)
+
+**Goal:** Kế thừa toàn bộ chuẩn mực của Tool Dịch Lẻ sang giao diện Quản lý đa kênh:
+1. **Đồng bộ Pipeline:** Áp dụng cùng thuật toán che sub kéo thả, phụ đề tự căn giữa dải mờ, giọng đọc NamMinh + Ducking 22%, preset ASS, và capsule branding badge cho từng kênh.
+2. **Quản lý đa kênh (tối đa 5 kênh):** Cấu hình độc lập (Avatar kênh, Tên hiển thị, Số clip/ngày, Con trỏ thời gian riêng, Cách ly lỗi).
+3. **Playwright Creator Ingest:** Cào danh sách video creator Douyin trực tiếp qua JSON trang người dùng, cơ chế mở popup giải Captcha khi cần.
+4. **Hàng đợi & Thư viện kênh:** Hiển thị danh sách video theo dõi, trạng thái xử lý từng video, nút tải trực tiếp MP4 và Reels băm (3–90s).
+
+---
+
+## Phase 18.7 (KẾ HOẠCH PHIÊN TỚI) — Tinh Chỉnh Tiểu Tiết Web, Nhận Diện Thương Hiệu & Sửa Lỗi Đường Dẫn
+
+**Goal:** Hoàn thiện trải nghiệm người dùng tổng thể trước khi ra mắt công chúng:
+1. **Đồng nhất tên công cụ / Thương hiệu:** Rà soát và đồng bộ toàn bộ Logo, Header, Navbar, Tab title, Metadata.
+2. **Cắt tỉa văn bản:** Xóa bỏ các placeholder kỹ thuật thừa, từ ngữ rườm rà trên Landing Page, Modal Auth, Workspace.
+3. **Rà soát & Sửa lỗi Router:** Kiểm tra toàn diện các liên kết, đảm bảo không có link 404 (`/terms`, `/privacy`, `/refund`, `/kenh`, `/dich-le`), tối ưu hóa tốc độ chuyển trang.
+
+---
+
+## Phase 19 — Hoàn Thiện, Bảo Mật, Cloud Deployment (Vercel + Render + PayOS) & Đóng Gói Thương Mại Hóa
+
+**Goal:** Chuẩn bị toàn diện 5 ưu tiên tối thượng đưa sản phẩm **douyintrans 2.0** ra thị trường thương mại:
+1. **[ƯU TIÊN 1] Khóa Chặt Tool Core Dịch Lẻ (Golden Baseline):** Đồng bộ `gemini_model` xuyên suốt UI -> Backend -> Pipeline, chuẩn hóa che sub mờ tự động căn giữa chữ, ducking 22%, capsule badge, hardware-accelerated MP4, và 134+ tests passed.
+2. **[ƯU TIÊN 2] Rà Soát Bảo Mật Toàn Diện (Security & Git Hygiene):** Chặn triệt để `bin/` (FFmpeg 444MB), `*.zip`, `node_modules/`, `temp/**`, bảo vệ 100% secrets và API keys.
+3. **[ƯU TIÊN 3] Đóng Gói & Triển Khai Cloud:** Vercel (Next.js Static/Edge) + Render (FastAPI Docker Container kèm FFmpeg) + Supabase Database Persistence (chống mất credit khi restart) + Webhook PayOS VietQR tự động. Định vị Web làm showroom phễu dùng thử để bán bản Desktop.
+4. **[ƯU TIÊN 4] Đóng Gói Windows App Lần Cuối — Bảo Vệ Mã Nguồn (.pyc) & Onboarding Kit:** Biên dịch 100% sang bytecode `.pyc` (xóa sạch file `.py` mã nguồn gốc), tích hợp `bin/ffmpeg.exe`, đính kèm tài liệu người dùng `HUONG-DAN-SU-DUNG.txt` trong bản zip.
+5. **[ƯU TIÊN 5] Tinh Chỉnh UI/UX, Bảng Giá, Sales Kit & Nghiệm Thu:** Bảng giá minh bạch (0đ / 50k / 100k), kịch bản bán hàng & split-screen video Before/After, test tay toàn diện sẵn sàng thương mại hóa.
+
+**Status:** IN PROGRESS (Đang triển khai theo 5 ưu tiên tối thượng).
+
+---
+
 ## Explicit non-goals (MVP)
 
 - Docker, Redis, Celery, database
 - Paid cloud APIs as required path for MT/TTS
 - Replacing Douyin Source with manual-upload-only as the product
 - Over-engineered distributed architecture
+

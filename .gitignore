@@ -1,10 +1,34 @@
+# Python virtual environments & bytecode
 .venv/
+venv/
+ENV/
 __pycache__/
 *.py[cod]
+*.pyo
+*.pyd
 .pytest_cache/
 *.egg-info/
 dist/
 build/
+
+# Heavy binaries (FFmpeg 222MB, FFprobe 222MB - exceeding GitHub 100MB limit)
+bin/
+bin/**
+
+# Packaged distribution archives
+*.zip
+*.tar.gz
+*.7z
+
+# Frontend dependencies and build artifacts
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+node_modules/
+.next/
+out/
+
+# Working directories & local temp data
 temp/**
 !temp/.gitkeep
 logs/**
@@ -16,4 +40,22 @@ models/**
 input/**
 !input/.gitkeep
 *.log
+
+# Operating system & IDE artifacts
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.sublime-workspace
+
+# Local agent skills & cache
+.agents/
+skills-lock.json
+
+# Environment secrets and credentials (NEVER commit to git)
+.env
+.env.*
+.env.local
+.env.production
+.env.development
+!.env.example

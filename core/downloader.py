@@ -47,7 +47,13 @@ class VideoSource(ABC):
         """Resolve `source` into a readable local video file at/near `output_path`."""
 
 
-def validate_video_input(video_path: str | Path, *, check_ffmpeg: bool = True) -> Path:
+def validate_video_input(
+    video_path: str | Path,
+    *,
+    check_ffmpeg: bool = True,
+    check_duration: bool = True,
+    max_duration_s: float | None = None,
+) -> Path:
     """
     Validate a local video file for processing.
 
@@ -56,6 +62,7 @@ def validate_video_input(video_path: str | Path, *, check_ffmpeg: bool = True) -
     - extension is supported
     - file is readable and non-empty
     - FFmpeg is available (optional, default True)
+    - Duration is under limit (optional, default True when check_ffmpeg is True)
     """
     path = Path(video_path).expanduser()
 
@@ -86,8 +93,30 @@ def validate_video_input(video_path: str | Path, *, check_ffmpeg: bool = True) -
 
     if check_ffmpeg:
         require_ffmpeg()
+        if check_duration:
+            limit = (
+                config.MAX_VIDEO_DURATION_S
+                if max_duration_s is None
+                else float(max_duration_s)
+            )
+            if limit > 0:
+                from core.ffmpeg_utils import get_media_duration
+
+                try:
+                    dur = get_media_duration(path)
+                    if dur > limit:
+                        raise VideoInputError(
+                            f"Video dài {dur:.1f}s, vượt quá giới hạn {limit:.0f}s "
+                            f"(tối đa {int(limit // 60)} phút). Vui lòng chọn video ngắn hơn.",
+                            stage="validate_input",
+                        )
+                except VideoInputError:
+                    raise
+                except Exception as exc:
+                    logger.debug("Could not probe duration for %s: %s", path, exc)
 
     return path.resolve()
+
 
 
 class LocalFileSource(VideoSource):

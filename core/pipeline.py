@@ -47,6 +47,17 @@ def _artifact_float(status: JobStatus, key: str, default: float) -> float:
         return default
 
 
+def _artifact_optional_float(status: JobStatus, key: str) -> float | None:
+    raw = (status.artifacts or {}).get(key)
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+
 def _artifact_str(status: JobStatus, key: str, default: str) -> str:
     raw = (status.artifacts or {}).get(key)
     if raw is None:
@@ -127,6 +138,7 @@ _STAGE_PROGRESS: dict[str, float] = {
     "separate": 78.0,
     "subtitle": 88.0,
     "render": 95.0,
+    "publish": 98.0,
     "done": 100.0,
 }
 
@@ -335,13 +347,25 @@ def read_status(path: str | Path) -> JobStatus:
     source = Path(path).expanduser()
     if not source.is_file():
         raise PipelineError(f"Status JSON not found: {source}")
-    try:
-        raw = json.loads(source.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise PipelineError(f"Invalid status JSON: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise PipelineError("Status JSON must be an object.")
-    return JobStatus.from_dict(raw)
+    # Windows can lock file momentarily during atomic write / replace
+    last_err: Exception | None = None
+    for attempt in range(5):
+        try:
+            raw = json.loads(source.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise PipelineError("Status JSON must be an object.")
+            return JobStatus.from_dict(raw)
+        except PermissionError as exc:
+            last_err = exc
+            time.sleep(0.02 * (attempt + 1))
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            time.sleep(0.02 * (attempt + 1))
+    if isinstance(last_err, json.JSONDecodeError):
+        raise PipelineError(f"Invalid status JSON: {last_err}") from last_err
+    if last_err is not None:
+        raise last_err
+    raise PipelineError("Could not read status JSON.")
 
 
 def _merge_job_artifacts(paths: JobPaths, base: dict[str, str]) -> dict[str, str]:
@@ -361,13 +385,111 @@ def _merge_job_artifacts(paths: JobPaths, base: dict[str, str]) -> dict[str, str
     return merged
 
 
-def _subtitle_style_kwargs(video_path: Path) -> dict[str, int | str]:
+def _probe_duration(video_path: Path) -> float:
+    """Clip length for the channel tag; 0 lets the caller fall back to cue ends."""
+    try:
+        return float(get_media_duration(video_path))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Duration probe failed (%s); tag will follow the cues.", exc)
+        return 0.0
+
+
+def _subtitle_style_kwargs(
+    video_path: Path,
+    cover_top: float | None = None,
+    cover_bottom: float | None = None,
+) -> dict[str, int | str]:
     try:
         width, height = get_video_dimensions(video_path)
-        return resolve_subtitle_style_for_video(width, height)
+        return resolve_subtitle_style_for_video(
+            width, height, cover_top=cover_top, cover_bottom=cover_bottom
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Subtitle style probe failed (%s); using defaults.", exc)
         return {}
+
+
+def _publish_dir_for(output: Path) -> Path:
+    """One folder per finished video, so ``output/`` itself stays untouched."""
+    return Path(config.PUBLISH_DIR) / output.stem
+
+
+def _translate_title(text: str) -> str:
+    """Vietnamese version of the Douyin title, via the normal MT backend."""
+    source = str(text or "").strip()
+    if not source:
+        return ""
+    translated = translate_segments(
+        [TranscriptSegment(start=0.0, end=1.0, text=source)]
+    )
+    return str((translated[0].translation if translated else "") or "").strip()
+
+
+def _publish_prep(
+    *,
+    paths: JobPaths,
+    status: JobStatus,
+    rendered: Path,
+    segments: list[TranscriptSegment],
+    progress: ProgressFn | None,
+) -> None:
+    """
+    Cover image + Reels-sized parts for the finished MP4.
+
+    This runs after render and never fails the job: the video itself is already
+    usable, and a missing cover or a failed cut must not throw it away.
+    """
+    from core.splitter import split_for_reels
+    from core.thumbnail import generate_cover
+
+    want_cover = bool(getattr(config, "THUMBNAIL_ENABLED", True))
+    want_split = bool(getattr(config, "SPLIT_ENABLED", True))
+    if not want_cover and not want_split:
+        return
+
+    _set_stage(
+        paths,
+        status,
+        "publish",
+        progress=progress,
+        label="Đang tạo ảnh bìa và cắt đoạn cho Reels...",
+    )
+    out_dir = _publish_dir_for(rendered)
+
+    if want_cover:
+        try:
+            from core.thumbnail import resolve_title
+
+            title = resolve_title(
+                status.artifacts.get("douyin_title"),
+                segments,
+                translate=_translate_title,
+            )
+            cover = generate_cover(
+                rendered,
+                out_dir / "cover.jpg",
+                title=title,
+                handle=status.artifacts.get("channel_name") or status.artifacts.get("watermark") or "",
+            )
+            status.artifacts["cover"] = str(cover)
+            status.artifacts["cover_title"] = title
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Cover image failed for %s: %s", paths.job_id, exc)
+            status.artifacts["cover_error"] = str(exc)[:300]
+
+    if want_split:
+        try:
+            parts = split_for_reels(rendered, out_dir, segments)
+            if parts:
+                status.artifacts["parts"] = json.dumps(
+                    [str(p.path) for p in parts], ensure_ascii=False
+                )
+                status.artifacts["parts_count"] = str(len(parts))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Reels split failed for %s: %s", paths.job_id, exc)
+            status.artifacts["split_error"] = str(exc)[:300]
+
+    write_status(paths.status_path, status)
 
 
 def _set_stage(
@@ -450,6 +572,13 @@ def _finish_without_speech(
     rendered = paths.output.resolve()
 
     status.artifacts["output"] = str(rendered)
+    _publish_prep(
+        paths=paths,
+        status=status,
+        rendered=rendered,
+        segments=[],
+        progress=progress,
+    )
     status.status = "done"
     status.stage = "done"
     status.progress = 100.0
@@ -537,12 +666,34 @@ def _finish_from_transcript(
             media_dur = get_media_duration(validated)
         except Exception:  # noqa: BLE001
             media_dur = None
+
+        from core.tts import resolve_edge_voice_and_prosody
+
+        requested_voice = (
+            status.artifacts.get("tts_voice")
+            or status.artifacts.get("voice")
+            or config.TTS_EDGE_VOICE
+        )
+        requested_style = (
+            status.artifacts.get("tts_voice_style")
+            or status.artifacts.get("voice_style")
+            or "default"
+        )
+        rate_override = _artifact_str(status, "tts_edge_rate", "") or None
+        voice_id, final_rate, final_pitch = resolve_edge_voice_and_prosody(
+            requested_voice, requested_style, rate_override=rate_override
+        )
+        status.artifacts["tts_voice"] = voice_id
+        status.artifacts["tts_voice_style"] = requested_style
+
         dub_result = build_dub_track(
             translated,
             paths.dub,
             work_dir=paths.tts_clips,
             total_duration=media_dur,
-            edge_rate=_artifact_str(status, "tts_edge_rate", config.TTS_EDGE_RATE),
+            edge_rate=final_rate,
+            voice=voice_id,
+            edge_pitch=final_pitch,
         )
         dub_track = dub_result.path
         # Burn-in timings follow spoken VI audio (not original ZH slots).
@@ -634,11 +785,66 @@ def _finish_from_transcript(
         progress=progress,
         label="Generating subtitles...",
     )
+
+    brand_name = (
+        status.artifacts.get("channel_name")
+        or status.artifacts.get("feed_channel_name")
+        or status.artifacts.get("watermark")
+        or ""
+    ).strip()
+    avatar_file = (
+        status.artifacts.get("channel_avatar")
+        or status.artifacts.get("feed_channel_avatar")
+        or status.artifacts.get("avatar_path")
+        or ""
+    ).strip()
+    badge_pos = (status.artifacts.get("watermark_pos") or "top_center").strip()
+
+    badge_png: Path | None = None
+    if brand_name or (avatar_file and Path(avatar_file).is_file()):
+        from core.ffmpeg_utils import get_video_dimensions
+        from core.watermark import create_channel_badge
+
+        try:
+            dims = get_video_dimensions(validated)
+            vw, vh = dims[0], dims[1]
+        except Exception:
+            vw, vh = 720, 1280
+
+        badge_path = paths.root / "channel_badge.png"
+        try:
+            create_channel_badge(
+                channel_name=brand_name,
+                avatar_path=avatar_file if (avatar_file and Path(avatar_file).is_file()) else None,
+                video_width=vw,
+                video_height=vh,
+                output_path=badge_path,
+            )
+            if badge_path.is_file() and badge_path.stat().st_size > 50:
+                badge_png = badge_path
+                status.artifacts["watermark_badge"] = str(badge_png)
+        except Exception as exc:
+            logger.warning("Could not create channel badge: %s", exc)
+
+    # If image badge is active, don't duplicate plain ASS text watermark
+    ass_watermark = None if badge_png else (status.artifacts.get("watermark") or None)
+
+    sub_preset = (status.artifacts.get("subtitle_preset") or "classic_white").strip()
+    status.artifacts["subtitle_preset"] = sub_preset
+
+    cover_top_val = _artifact_optional_float(status, "cover_top")
+    cover_bottom_val = _artifact_optional_float(status, "cover_bottom")
+
     ass_file, srt_file = generate_subtitles(
         subtitle_segments,
         paths.ass,
         paths.srt,
-        **_subtitle_style_kwargs(validated),
+        watermark=ass_watermark,
+        watermark_duration=_probe_duration(validated),
+        subtitle_preset=sub_preset,
+        **_subtitle_style_kwargs(
+            validated, cover_top=cover_top_val, cover_bottom=cover_bottom_val
+        ),
     )
     status.artifacts["ass"] = str(ass_file)
     status.artifacts["srt"] = str(srt_file)
@@ -671,9 +877,21 @@ def _finish_from_transcript(
         ),
         dub_volume=_artifact_float(status, "dub_tts_volume", config.DUB_TTS_VOLUME),
         cover_old_subs=_artifact_bool(status, "cover_old_subs", config.COVER_OLD_SUBS),
+        cover_top=_artifact_optional_float(status, "cover_top"),
+        cover_bottom=_artifact_optional_float(status, "cover_bottom"),
+        watermark_image=badge_png,
+        watermark_pos=badge_pos,
         on_heartbeat=_render_heartbeat,
     )
     status.artifacts["output"] = str(rendered)
+
+    _publish_prep(
+        paths=paths,
+        status=status,
+        rendered=rendered,
+        segments=subtitle_segments,
+        progress=progress,
+    )
 
     status.status = "done"
     status.stage = "done"
@@ -878,12 +1096,14 @@ def run_pipeline(
             status.artifacts["segments"] = str(len(translated))
 
         skip_gemini = _artifact_bool(status, "skip_gemini_polish", False)
+        custom_gemini_key = (status.artifacts.get("gemini_api_key") or "").strip()
+        has_gemini_key = bool(custom_gemini_key or (config.GEMINI_API_KEY or "").strip())
         use_gemini = (
             not skip_gemini
             and (
                 gemini_polish if gemini_polish is not None else config.GEMINI_POLISH_ENABLED
             )
-            and (config.GEMINI_API_KEY or "").strip()
+            and has_gemini_key
         )
         if use_gemini:
             from core.translator_gemini import polish_segments_gemini
@@ -895,8 +1115,11 @@ def run_pipeline(
                 progress=progress,
                 label="Gemini đang sửa bản dịch...",
             )
+            gemini_model_choice = (status.artifacts.get("gemini_model") or "").strip()
             try:
-                translated = polish_segments_gemini(translated)
+                translated = polish_segments_gemini(
+                    translated, api_key=custom_gemini_key, model=gemini_model_choice
+                )
                 transcript_path = segments_to_json(
                     translated, paths.transcript, overwrite=True
                 )

@@ -108,8 +108,16 @@ returns the captcha interstitial, so `strategies/browser.py` drives Chromium
 | piper-tts voice ONNX | Manual/one-time HF download | Optional offline TTS |
 | **edge-tts** | Microsoft Edge neural TTS | **Default TTS** |
 | **Google Gemini API** | `generativelanguage.googleapis.com` — polish VI translations after MT | Optional; user `GEMINI_API_KEY`; Phase 15 feed |
+| **Groq / OpenRouter API** | `api.groq.com` / `openrouter.ai` — backup polish cascade | Optional; server/client env vars |
+| **PayOS API** | `api-merchant.payos.vn` — tạo link thanh toán VietQR & webhook HMAC | Phase 17 PayOS Credit (`PAYOS_*` envs) |
 
 Any new network call needs an explicit reason in code review + update here.
+
+### Client Key & Data Isolation Policy (Windows App)
+
+- **Client Gemini Key:** Khách dùng Windows App tự lưu `GEMINI_API_KEY` trong file `temp/local_secrets.env` trên máy khách. Mã nguồn App tuyệt đối **không** gửi API key hoặc cookie Douyin của khách về server của chủ tool.
+- **PayOS Secrets:** Các biến `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` chỉ được lưu trong biến môi trường server (hoặc `temp/local_secrets.env` trên server). Webhook PayOS bắt buộc kiểm tra chữ ký HMAC-SHA256 trước khi cộng credit.
+
 
 ---
 

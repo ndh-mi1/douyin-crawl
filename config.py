@@ -17,22 +17,22 @@ LOCAL_SECRETS_FILE = TEMP_DIR / "local_secrets.env"
 
 
 def load_local_secrets() -> None:
-    """Load ``temp/local_secrets.env`` into os.environ (gitignored)."""
-    path = LOCAL_SECRETS_FILE
-    if not path.is_file():
-        return
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            raw = line.strip()
-            if not raw or raw.startswith("#") or "=" not in raw:
-                continue
-            key, _, value = raw.partition("=")
-            key = key.strip()
-            value = value.strip().strip('"').strip("'")
-            if key and value and not os.environ.get(key):
-                os.environ[key] = value
-    except OSError:
-        return
+    """Load standard ``.env`` and ``temp/local_secrets.env`` into os.environ (gitignored)."""
+    for candidate in (PROJECT_ROOT / ".env", LOCAL_SECRETS_FILE):
+        if not candidate.is_file():
+            continue
+        try:
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                raw = line.strip()
+                if not raw or raw.startswith("#") or "=" not in raw:
+                    continue
+                key, _, value = raw.partition("=")
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and value and not os.environ.get(key):
+                    os.environ[key] = value
+        except OSError:
+            continue
 
 
 load_local_secrets()
@@ -41,6 +41,7 @@ GLOSSARY_USER_FILE = Path(
 ).expanduser()
 
 SUPPORTED_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm"})
+MAX_VIDEO_DURATION_S = float(os.getenv("MAX_VIDEO_DURATION_S", "180.0"))
 
 # Hugging Face lookups must fail fast; a filtered network used to stall ASR for
 # many minutes before any model was loaded.
@@ -112,6 +113,11 @@ TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "vi")
 # Subtitles — Segoe UI renders Vietnamese well on Windows; Arial fallback in players
 SUBTITLE_FONT = os.getenv("SUBTITLE_FONT", "Segoe UI")
 SUBTITLE_FONT_SIZE = int(os.getenv("SUBTITLE_FONT_SIZE", "42"))
+# Channel tag burned at the top of every rendered clip (e.g. "@kienthucnhanloai").
+# Size is relative to the subtitle size; alpha 0 = opaque, 255 = invisible.
+WATERMARK_SIZE_RATIO = float(os.getenv("WATERMARK_SIZE_RATIO", "0.62"))
+WATERMARK_ALPHA = int(os.getenv("WATERMARK_ALPHA", "60"))
+WATERMARK_MARGIN_V = int(os.getenv("WATERMARK_MARGIN_V", "48"))
 SUBTITLE_MARGIN_V = int(os.getenv("SUBTITLE_MARGIN_V", "48"))
 SUBTITLE_OUTLINE = int(os.getenv("SUBTITLE_OUTLINE", "4"))
 SUBTITLE_ALIGNMENT = int(os.getenv("SUBTITLE_ALIGNMENT", "2"))
@@ -124,7 +130,13 @@ COVER_OLD_SUBS = os.getenv("COVER_OLD_SUBS", "1").strip().lower() not in {
     "no",
     "off",
 }
-COVER_BAR_HEIGHT_RATIO = float(os.getenv("COVER_BAR_HEIGHT_RATIO", "0.11"))
+# Douyin burns Chinese subtitles at roughly 68-76% of the height on vertical
+# clips, so the frosted band has to reach that high to hide them. Landscape
+# clips keep them near the edge, where a tall band would cover the picture.
+COVER_BAR_HEIGHT_RATIO = float(os.getenv("COVER_BAR_HEIGHT_RATIO", "0.33"))
+COVER_BAR_HEIGHT_RATIO_WIDE = float(os.getenv("COVER_BAR_HEIGHT_RATIO_WIDE", "0.16"))
+# Extra lightly-blurred strip above the band, to avoid a hard visible seam.
+COVER_BAR_FEATHER_RATIO = float(os.getenv("COVER_BAR_FEATHER_RATIO", "0.05"))
 # Real Gaussian-ish blur strength for the bottom band (not a transparent black box).
 COVER_BAR_BLUR_RADIUS = int(os.getenv("COVER_BAR_BLUR_RADIUS", "24"))
 COVER_BAR_BLUR_POWER = int(os.getenv("COVER_BAR_BLUR_POWER", "6"))
@@ -154,6 +166,9 @@ TTS_EDGE_VOICE_FALLBACK = os.getenv(
 # Cap one Edge synthesis attempt. Its websocket can stall with no data and no
 # error, which froze a job for 16 minutes on a single sentence.
 TTS_EDGE_ATTEMPT_TIMEOUT_S = float(os.getenv("TTS_EDGE_ATTEMPT_TIMEOUT_S", "25"))
+# Sentences synthesized at once. Edge TTS is free, so a storm of connections
+# invites rate limiting; 4 removed most of the wall clock without new errors.
+TTS_EDGE_CONCURRENCY = max(1, int(os.getenv("TTS_EDGE_CONCURRENCY", "4")))
 # Optional Edge rate/pitch, e.g. "+0%", "-10Hz" (passed through to edge-tts).
 TTS_EDGE_RATE = os.getenv("TTS_EDGE_RATE", "+0%").strip() or "+0%"
 # Preset «Xịn» used to read 5% slower, which pushed the dub behind the original
@@ -217,6 +232,57 @@ OUTPUT_AUDIO_CODEC = os.getenv("OUTPUT_AUDIO_CODEC", "aac")
 OUTPUT_AUDIO_BITRATE = os.getenv("OUTPUT_AUDIO_BITRATE", "192k").strip()
 OUTPUT_AUDIO_SAMPLE_RATE = int(os.getenv("OUTPUT_AUDIO_SAMPLE_RATE", "48000"))
 OUTPUT_CRF = int(os.getenv("OUTPUT_CRF", "20"))
+# auto = probe h264_nvenc / h264_qsv / h264_amf with a real encode, then fall
+# back to libx264. Set an explicit encoder name to skip the probe.
+OUTPUT_VIDEO_ENCODER = os.getenv("OUTPUT_VIDEO_ENCODER", "auto").strip() or "auto"
+
+# Publish prep (after render): cover image + Reels-sized parts.
+# Everything lands under output/reels/<video stem>/ so the finished MP4s in
+# output/ are never touched.
+PUBLISH_DIR = Path(os.getenv("PUBLISH_DIR", str(OUTPUT_DIR / "reels"))).expanduser()
+# One JPEG per clip, no re-encode of the video: cheap enough to always produce.
+THUMBNAIL_ENABLED = os.getenv("THUMBNAIL_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+# Candidate frames scored for brightness + detail; second 0 is usually a fade-in.
+THUMBNAIL_CANDIDATES = max(2, int(os.getenv("THUMBNAIL_CANDIDATES", "6")))
+# Skip this share of the clip at each end when hunting for a cover frame.
+THUMBNAIL_EDGE_SKIP = float(os.getenv("THUMBNAIL_EDGE_SKIP", "0.08"))
+THUMBNAIL_HEIGHT = int(os.getenv("THUMBNAIL_HEIGHT", "1920"))
+THUMBNAIL_JPEG_QUALITY = int(os.getenv("THUMBNAIL_JPEG_QUALITY", "92"))
+# Title fonts must carry the full Vietnamese diacritics; first usable one wins.
+THUMBNAIL_FONT_CANDIDATES = tuple(
+    part.strip()
+    for part in os.getenv(
+        "THUMBNAIL_FONT_CANDIDATES",
+        "segoeuib.ttf,seguisb.ttf,arialbd.ttf,tahomabd.ttf,verdanab.ttf,segoeui.ttf,arial.ttf",
+    ).split(",")
+    if part.strip()
+)
+
+# Facebook Reels accepts 3-90 s only, so anything longer cannot be posted at
+# all. Splitting therefore runs by default, but it never touches a clip that is
+# already short enough, so a normal short clip is not re-encoded.
+SPLIT_ENABLED = os.getenv("SPLIT_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+# Aim below the hard 90 s ceiling so a cut nudged to a silence still fits.
+SPLIT_TARGET_SECS = float(os.getenv("SPLIT_TARGET_SECS", "85"))
+SPLIT_MAX_SECS = float(os.getenv("SPLIT_MAX_SECS", "90"))
+SPLIT_MIN_SECS = float(os.getenv("SPLIT_MIN_SECS", "3"))
+# A cut may move this far from the ideal mark to land in a silence between cues.
+SPLIT_SEARCH_WINDOW_SECS = float(os.getenv("SPLIT_SEARCH_WINDOW_SECS", "20"))
+# crop | pad. Pad keeps every pixel (and our burned-in subtitles); crop would
+# throw away the sides of a landscape clip.
+SPLIT_ASPECT_MODE = os.getenv("SPLIT_ASPECT_MODE", "pad").strip().lower()
+SPLIT_TARGET_WIDTH = int(os.getenv("SPLIT_TARGET_WIDTH", "1080"))
+SPLIT_TARGET_HEIGHT = int(os.getenv("SPLIT_TARGET_HEIGHT", "1920"))
 
 # Douyin ingest defaults
 DOUYIN_DEFAULT_LIMIT = int(os.getenv("DOUYIN_DEFAULT_LIMIT", "4"))
@@ -256,17 +322,28 @@ FEED_CATALOG_LIMIT = int(os.getenv("FEED_CATALOG_LIMIT", "100"))
 # How many times a clip is retried on later runs before the queue moves past it.
 FEED_MAX_ATTEMPTS = int(os.getenv("FEED_MAX_ATTEMPTS", "2"))
 FEED_MAX_CHANNELS = int(os.getenv("FEED_MAX_CHANNELS", "5"))
-FEED_SCHEDULER_ENABLED = os.getenv("FEED_SCHEDULER_ENABLED", "1").strip().lower() not in {
-    "0",
-    "false",
-    "no",
-    "off",
+# How many Douyin user links one logical channel may pull from.
+FEED_MAX_SOURCE_URLS = int(os.getenv("FEED_MAX_SOURCE_URLS", "10"))
+# Clips produced at the same time inside one feed run. ASR already spreads over
+# every core, so two clips each run slower; measured on 2026-08-30, two together
+# still finished in 380 s against 496 s one after the other, i.e. 1.3x the
+# throughput. Going higher risks RAM (one Whisper medium per clip).
+FEED_CONCURRENCY = max(1, int(os.getenv("FEED_CONCURRENCY", "2")))
+FEED_SCHEDULER_ENABLED = os.getenv("FEED_SCHEDULER_ENABLED", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
 }
 FEED_CHECK_INTERVAL_S = int(os.getenv("FEED_CHECK_INTERVAL_S", "3600"))
 
 # Gemini polish (user-provided API key; network)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip() or "gemini-3.6-flash"
+# gemini-3.6-flash only allows ~20 requests/day on the free tier, which one
+# channel run can exhaust. Flash-Lite has a far larger daily allowance and is
+# still much better than shipping raw machine translation.
+GEMINI_MODEL_FALLBACK = os.getenv("GEMINI_MODEL_FALLBACK", "gemini-3.1-flash-lite").strip()
 GEMINI_POLISH_ENABLED = os.getenv("GEMINI_POLISH_ENABLED", "1").strip().lower() not in {
     "0",
     "false",
@@ -276,9 +353,33 @@ GEMINI_POLISH_ENABLED = os.getenv("GEMINI_POLISH_ENABLED", "1").strip().lower() 
 GEMINI_CHUNK_LINES = int(os.getenv("GEMINI_CHUNK_LINES", "24"))
 GEMINI_TEMPERATURE = float(os.getenv("GEMINI_TEMPERATURE", "0.25"))
 GEMINI_MAX_OUTPUT_TOKENS = int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192"))
+# Gemini 3 counts hidden reasoning against maxOutputTokens; "low" keeps the
+# budget for the answer. Set empty to let the model decide.
+GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "low").strip()
 GEMINI_TIMEOUT_S = float(os.getenv("GEMINI_TIMEOUT_S", "120"))
+# Free-tier Gemini limits requests per minute; a 429 only clears by waiting.
+GEMINI_RETRIES = int(os.getenv("GEMINI_RETRIES", "4"))
+GEMINI_RETRY_WAIT_S = float(os.getenv("GEMINI_RETRY_WAIT_S", "20"))
+GEMINI_RETRY_WAIT_MAX_S = float(os.getenv("GEMINI_RETRY_WAIT_MAX_S", "65"))
+
+# Polish backup cascade (Groq / OpenRouter)
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
+
+# PayOS payment gateway secrets
+PAYOS_CLIENT_ID = os.getenv("PAYOS_CLIENT_ID", "").strip()
+PAYOS_API_KEY = os.getenv("PAYOS_API_KEY", "").strip()
+PAYOS_CHECKSUM_KEY = os.getenv("PAYOS_CHECKSUM_KEY", "").strip()
+
+# Supabase database secrets (Phase 19 Cloud Dual-driver)
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
 # Job UI: seconds without status.json update before showing «treo» (per stage)
 JOB_STALE_SECS_DEFAULT = int(os.getenv("JOB_STALE_SECS", "120"))
+
 # ASR and Demucs now beat every ~20s while working, so silence really is a hang.
 JOB_STALE_SECS_TRANSCRIBE = int(os.getenv("JOB_STALE_SECS_TRANSCRIBE", "120"))
 JOB_STALE_SECS_SEPARATE = int(os.getenv("JOB_STALE_SECS_SEPARATE", "180"))
@@ -294,5 +395,13 @@ PIPELINE_REUSE_ARTIFACTS = os.getenv("PIPELINE_REUSE_ARTIFACTS", "1").strip().lo
 
 def ensure_directories() -> None:
     """Create standard working directories if missing."""
-    for path in (INPUT_DIR, OUTPUT_DIR, TEMP_DIR, LOGS_DIR, MODELS_DIR, JOBS_DIR):
+    for path in (
+        INPUT_DIR,
+        OUTPUT_DIR,
+        TEMP_DIR,
+        LOGS_DIR,
+        MODELS_DIR,
+        JOBS_DIR,
+        PUBLISH_DIR,
+    ):
         path.mkdir(parents=True, exist_ok=True)

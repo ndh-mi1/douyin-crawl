@@ -18,22 +18,28 @@ AUDIO EXTRACTION      (implemented)
   ↓
 ASR (Whisper)         (implemented)
   ↓
-TRANSLATION           (implemented — auto Google→MyMemory)
-  ↓
-REVIEW (optional)     (implemented — UI pause `waiting_review` + continue)
+TRANSLATION           (implemented — Cascade: Gemini Flash → Flash-Lite → MT Google/MyMemory)
   ↓
 TTS                   (implemented — Edge NamMinh default; natural-pace + backlog tempo)
   ↓
-SUBTITLE              (implemented — when dubbing, timings follow TTS)
+SUBTITLE              (implemented — ASS styled; auto-centered dead-center inside blur bar)
   ↓
-AUDIO MIX / DUB       (implemented — Demucs keep-music default; loudnorm)
+BRANDING BADGE        (implemented — Pillow capsule badge [Avatar + @handle] at top safe margin)
   ↓
-RENDER                (implemented — burn ASS; optional dub / mix)
+AUDIO MIX / DUB       (implemented — Ducking: bed 0.22 / dub 1.12 sidechain)
   ↓
-OUTPUT / BATCH        (implemented — `--batch` / `--batch-dir`)
+RENDER                (implemented — burn ASS + badge; QSV / CPU probe)
+  ↓
+PUBLISH PREP          (implemented — cover image + Reels-sized 9:16 parts)
+  ↓
+OUTPUT / BATCH        (implemented — `--batch` / `--batch-dir` / Web Queue)
 ```
 
-**Hard rule:** The core pipeline must **not** import a concrete Douyin strategy. It consumes a **local video path** produced by ingestion / `VideoSource`.
+**Hard rule 1:** The core pipeline must **not** import a concrete Douyin strategy. It consumes a **local video path** produced by ingestion / `VideoSource`.
+
+**Hard rule 2 (Golden Baseline):** Tool Dịch Lẻ (`core/pipeline.py`) is the single immutable core pipeline. All other features (Channel Feed, Batch, Schedulers) must dispatch jobs directly into this pipeline and must never duplicate rendering or mixing logic.
+
+**Hard rule 3 (Resilience & Token Fallback):** The pipeline never crashes if a third-party LLM key runs out of quota, tokens, or billing credit. It automatically falls back to Cascade MT (Google Translate / MyMemory) to guarantee that every video completes.
 
 ### Douyin ingestion component (implemented)
 
@@ -166,6 +172,21 @@ Timestamps must be preserved across translation, subtitles, and TTS alignment.
 | **Failure modes** | Encode failure, Windows ASS path escaping, missing files |
 | **Implemented** | `core/renderer.py` (`render_subtitle`; audio copy by default; dub replace or duck-mix) |
 
+### 9b. PUBLISH PREP
+
+| | |
+|--|--|
+| **Responsibility** | Turn the finished MP4 into something Facebook Reels accepts: a cover image, and parts of 3–90 s at 9:16 |
+| **Input** | Rendered MP4 + the same cue list used to build the ASS (dub schedule when dubbing) |
+| **Output** | `output/reels/<video stem>/cover.jpg`, `part01.mp4`, `part02.mp4`, … |
+| **Dependencies** | FFmpeg, Pillow, `core/encoder_probe.py` |
+| **Failure modes** | No Vietnamese-capable font, no readable frame, FFmpeg cut failure — all soft: the job still succeeds with the MP4 |
+| **Implemented** | `core/thumbnail.py` (`pick_cover_frame`, `compose_cover`, `resolve_title`), `core/splitter.py` (`plan_split_points`, `split_for_reels`), orchestrated by `pipeline._publish_prep` |
+
+Cut marks come from the cue timeline, never from a fixed interval, so a part
+never begins or ends inside a spoken sentence. A clip already under 90 s and
+already 9:16 is left completely alone — no re-encode.
+
 ### 10. OUTPUT / JOB METADATA
 
 | | |
@@ -195,6 +216,8 @@ core/
   separator.py         # Demucs keep-music
   mixer.py             # dub mix
   renderer.py          # final encode
+  thumbnail.py         # cover image (publish prep)
+  splitter.py          # Reels-sized 9:16 parts (publish prep)
   pipeline.py          # orchestration + job status JSON
   ffmpeg_utils.py      # shared FFmpeg discovery
   errors.py            # typed errors
@@ -208,3 +231,44 @@ Stage modules must not import URL-specific downloaders.
 ## Configuration surface (already in `config.py`)
 
 Whisper, languages, subtitle style, TTS/dub volumes, output codecs/CRF, directory roots (`JOBS_DIR` under `temp/jobs`). Extend carefully; document new keys in `DECISIONS.md` when semantics change.
+
+---
+
+## Target Cloud Production Architecture (Phase 19 — Commercial SaaS)
+
+```text
+┌────────────────────────────────────────────────────────┐
+│ 1. VERCEL (Next.js Frontend)                           │
+│    • Public Domain (e.g. douyin-vi.com)                │
+│    • Landing page, Workspace, Pricing, Channel Feed    │
+│    • Legal & Merchant compliance (Terms, Privacy,      │
+│      Refund, Contact/Support in Footer & Landing)      │
+│    • Calls Render API via NEXT_PUBLIC_API_URL          │
+└──────────────────────────┬─────────────────────────────┘
+                           │ (HTTP REST / Uploads)
+                           ▼
+┌────────────────────────────────────────────────────────┐
+│ 2. RENDER (FastAPI Backend + Video Worker)             │
+│    • Linux Container with FFmpeg, faster-whisper,      │
+│      edge-tts, Playwright                              │
+│    • WebJobQueue: handles long-running video jobs      │
+│    • PayOS Webhook receiver (/api/payment/webhook)     │
+└──────────────┬───────────────────────────▲─────────────┘
+               │                           │ (Instant payment callback)
+               ▼ (Dual-driver Read/Write)  │
+┌───────────────────────────────┐ ┌────────┴─────────────┐
+│ 3. SUPABASE (PostgreSQL Cloud)│ │ 4. PayOS (VietQR)    │
+│    • Schema `auth.users`      │ │ • Automatic QR code  │
+│      (GoTrue Admin Sync)      │ │ • 3-5s bank callback │
+│    • Table `public.accounts`  │ │ • HMAC-SHA256 secure │
+│      (Credits & Free limits)  │ └──────────────────────┘
+│    • Table `public.payos_orders`
+│    • Table `public.jobs`      │
+│    • ACID: `consume_credit_atomic`
+└───────────────────────────────┘
+```
+
+**Dual-Driver Storage & Auth Architecture:**
+- **`auth.users` vs `public.accounts` Separation**: `auth.users` do GoTrue quản lý hiển thị trong tab Authentication (email, password hash, email_confirm=true qua GoTrue Admin API `/auth/v1/admin/users`). `public.accounts` lưu trữ thông tin ví credit, số clip free, lịch sử jobs để đảm bảo ACID transactions qua stored procedure `consume_credit_atomic`.
+- **Dual-Driver Policy**: Khi `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` tồn tại trong môi trường, hệ thống chuyển hướng truy vấn sang Supabase Cloud. Khi vắng mặt (môi trường Local Dev hoặc Windows Desktop App chạy offline), hệ thống tự động fallback 100% sang `temp/accounts.json` và `temp/payos_orders.json`.
+

@@ -85,7 +85,45 @@ def find_espeak() -> str | None:
         candidate = base / "eSpeak NG" / "espeak-ng.exe"
         if candidate.is_file():
             return str(candidate)
-    return None
+def resolve_edge_voice_and_prosody(
+    voice: str | None = None,
+    style: str | None = None,
+    rate_override: str | None = None,
+) -> tuple[str, str, str]:
+    """
+    Resolve Edge TTS voice ID, rate, and pitch from requested voice and style.
+
+    Supported voices:
+      - 'vi-VN-NamMinhNeural' (Male, default)
+      - 'vi-VN-HoaiMyNeural' (Female)
+
+    Supported styles:
+      - 'default' / 'tu_nhien': Natural pace (+0%, +0Hz)
+      - 'warm' / 'tram_am': Deep/storytelling (Male: -4Hz, -2%; Female: -2Hz, -2%)
+      - 'fast' / 'soi_noi': Fast/shorts/energetic (+2Hz, +10%)
+    """
+    v_clean = (voice or "").strip()
+    if "hoaimy" in v_clean.lower() or "female" in v_clean.lower() or "nu" in v_clean.lower():
+        resolved_voice = "vi-VN-HoaiMyNeural"
+        is_female = True
+    else:
+        resolved_voice = "vi-VN-NamMinhNeural"
+        is_female = False
+
+    s_clean = (style or "").strip().lower()
+    if s_clean in {"warm", "tram_am", "tram", "ke_chuyen"}:
+        base_pitch = "-2Hz" if is_female else "-4Hz"
+        base_rate = "-2%"
+    elif s_clean in {"fast", "soi_noi", "nhanh", "tin_tuc"}:
+        base_pitch = "+2Hz"
+        base_rate = "+10%"
+    else:
+        base_pitch = "+0Hz"
+        base_rate = "+0%"
+
+    final_rate = rate_override.strip() if (rate_override and rate_override.strip()) else base_rate
+    final_pitch = base_pitch
+    return resolved_voice, final_rate, final_pitch
 
 
 def find_piper_model() -> Path | None:
@@ -366,10 +404,30 @@ def _synthesize_edge_batch(
             if mp3_path.exists():
                 mp3_path.unlink()
 
+    concurrency = max(1, int(getattr(config, "TTS_EDGE_CONCURRENCY", 4)))
+
     async def _run_all() -> None:
-        # Sequential to avoid Edge rate limits / connection storms.
-        for text, destination in items:
-            await _run_one(text, destination)
+        # A few sentences at a time. Edge is a free service, so the limit stays
+        # small; each utterance still writes its own file, and the caller keeps
+        # the original `items` order, so the timeline cannot be reshuffled.
+        if concurrency <= 1 or len(items) <= 1:
+            for text, destination in items:
+                await _run_one(text, destination)
+            return
+
+        gate = asyncio.Semaphore(concurrency)
+
+        async def _guarded(text: str, destination: Path) -> None:
+            async with gate:
+                await _run_one(text, destination)
+
+        results = await asyncio.gather(
+            *(_guarded(text, dest) for text, dest in items),
+            return_exceptions=True,
+        )
+        for outcome in results:
+            if isinstance(outcome, BaseException):
+                raise outcome
 
     try:
         asyncio.run(_run_all())
@@ -985,6 +1043,8 @@ def build_dub_track(
     sample_rate: int | None = None,
     max_tempo: float | None = None,
     edge_rate: str | None = None,
+    voice: str | None = None,
+    edge_pitch: str | None = None,
 ) -> DubTrackResult:
     """
     Synthesize Vietnamese speech per translated segment and build one WAV timeline.
@@ -1041,7 +1101,9 @@ def build_dub_track(
     if synthesize is None and resolve_tts_backend() == "edge":
         _synthesize_edge_batch(
             [(text, raw) for text, raw, _, _ in raw_targets],
+            voice=voice,
             rate=edge_rate,
+            pitch=edge_pitch,
         )
     elif synthesize is None and resolve_tts_backend() == "piper":
         _synthesize_piper_batch([(text, raw) for text, raw, _, _ in raw_targets])

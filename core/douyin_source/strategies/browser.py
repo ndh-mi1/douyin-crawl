@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -38,6 +39,32 @@ _INSTALL_HINT = (
     "Cần trình duyệt Playwright để đọc danh sách kênh Douyin.\n"
     "  Chạy một lần:  pip install playwright  &&  python -m playwright install chromium"
 )
+
+
+def _sanitize_playwright_browsers_path() -> None:
+    """
+    Cursor's sandbox can set PLAYWRIGHT_BROWSERS_PATH to a partial cache where
+    chromium_headless_shell is missing. Drop that override so we use the
+    system-wide browsers the user installed with ``playwright install``.
+    """
+    root = (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+    if not root:
+        return
+    base = Path(root)
+    if not base.is_dir():
+        os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+        return
+    has_shell = any(base.glob("chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe"))
+    has_chrome = any(base.glob("chromium-*/chrome-win64/chrome.exe"))
+    if not has_shell and not has_chrome:
+        logger.warning(
+            "Bỏ PLAYWRIGHT_BROWSERS_PATH=%s — không thấy Chromium đã cài.",
+            root,
+        )
+        os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+
+
+_sanitize_playwright_browsers_path()
 
 
 def _load_cookies() -> list[dict[str, Any]]:

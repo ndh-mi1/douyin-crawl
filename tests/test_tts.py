@@ -471,3 +471,76 @@ def test_synthesize_utterance_mocked(tmp_path: Path) -> None:
 
     assert path == out.resolve()
     assert out.read_bytes().startswith(b"RIFF")
+
+
+def test_resolve_edge_voice_and_prosody() -> None:
+    from core.tts import resolve_edge_voice_and_prosody
+
+    # Male defaults
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-NamMinhNeural", "default")
+    assert v == "vi-VN-NamMinhNeural"
+    assert r == "+0%"
+    assert p == "+0Hz"
+
+    # Female defaults
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-HoaiMyNeural", "default")
+    assert v == "vi-VN-HoaiMyNeural"
+    assert r == "+0%"
+    assert p == "+0Hz"
+
+    # Warm style
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-NamMinhNeural", "warm")
+    assert v == "vi-VN-NamMinhNeural"
+    assert r == "-2%"
+    assert p == "-4Hz"
+
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-HoaiMyNeural", "warm")
+    assert v == "vi-VN-HoaiMyNeural"
+    assert r == "-2%"
+    assert p == "-2Hz"
+
+    # Fast style
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-NamMinhNeural", "fast")
+    assert v == "vi-VN-NamMinhNeural"
+    assert r == "+10%"
+    assert p == "+2Hz"
+
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-HoaiMyNeural", "fast")
+    assert v == "vi-VN-HoaiMyNeural"
+    assert r == "+10%"
+    assert p == "+2Hz"
+
+    # Rate override takes precedence over style rate
+    v, r, p = resolve_edge_voice_and_prosody("vi-VN-HoaiMyNeural", "warm", rate_override="+5%")
+    assert r == "+5%"
+    assert p == "-2Hz"
+
+
+def test_build_dub_track_passes_voice_and_pitch(tmp_path: Path) -> None:
+    out = tmp_path / "dub.wav"
+    segments = [TranscriptSegment(0.0, 2.0, "hi", translation="xin chào")]
+
+    calls = []
+    def fake_synth_batch(items, *, voice=None, rate=None, pitch=None):
+        calls.append((voice, rate, pitch))
+        for _, path in items:
+            path.write_bytes(b"RIFF" + b"\x00" * 100)
+
+    with (
+        patch("core.tts.resolve_tts_backend", return_value="edge"),
+        patch("core.tts._synthesize_edge_batch", side_effect=fake_synth_batch),
+        patch("core.tts.get_media_duration", return_value=1.5),
+        patch("core.tts._assemble_timeline", side_effect=lambda clips, out, dur, **kw: (out.write_bytes(b"RIFFOUT"), out)[1]),
+    ):
+        result = build_dub_track(
+            segments,
+            out,
+            voice="vi-VN-HoaiMyNeural",
+            edge_rate="+10%",
+            edge_pitch="+2Hz",
+        )
+
+    assert result.path.is_file()
+    assert len(calls) == 1
+    assert calls[0] == ("vi-VN-HoaiMyNeural", "+10%", "+2Hz")
+

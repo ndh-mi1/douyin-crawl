@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: douyintrans-backend
+    env: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: ALLOW_REMOTE_HOSTS
+        value: "1"
+      - key: PORT
+        value: "10000"
+      - key: TRANSLATE_BACKEND
+        value: "auto"
+      - key: TTS_BACKEND
+        value: "edge"
+      - key: WHISPER_MODEL
+        value: "base"
+      - key: GEMINI_POLISH_ENABLED
+        value: "1"
+      - key: MAX_VIDEO_DURATION_S
+        value: "180"
+

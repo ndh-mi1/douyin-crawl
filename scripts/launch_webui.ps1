@@ -36,7 +36,7 @@ if (Test-Path $secretsFile) {
 }
 
 $BaseUrl = "http://127.0.0.1:8765"
-$Url = "$BaseUrl/#/pc-setup/daily"
+$Url = $BaseUrl
 $Health = "$BaseUrl/api/health"
 $Library = "$BaseUrl/api/library"
 $Feed = "$BaseUrl/api/feed"

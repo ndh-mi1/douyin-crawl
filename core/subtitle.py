@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 import config
@@ -15,15 +16,80 @@ logger = logging.getLogger(__name__)
 # ASS alignment: 2 = bottom-center (numpad layout)
 DEFAULT_ALIGNMENT = 2
 
+SUBTITLE_PRESETS: dict[str, dict[str, Any]] = {
+    "classic_white": {
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H000000FF",
+        "outline_colour": "&H00000000",
+        "back_colour": "&H64000000",
+        "bold": 0,
+        "outline_offset": 0,
+        "karaoke": False,
+    },
+    "tiktok_yellow": {
+        "primary_colour": "&H0000FFFF",  # Vivid Yellow in ASS (AABBGGRR)
+        "secondary_colour": "&H000000FF",
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,  # Bold
+        "outline_offset": 1,
+        "karaoke": False,
+    },
+    "karaoke_highlight": {
+        "primary_colour": "&H0000FFFF",  # Highlighted: Glowing Yellow
+        "secondary_colour": "&H00FFFFFF", # Base word before read: Clean White
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,  # Bold
+        "outline_offset": 1,
+        "karaoke": True,
+    },
+}
+
+
+def _format_karaoke_lines(lines: list[str], duration_s: float) -> str:
+    """
+    Format wrapped lines with ASS karaoke tags {\\k<centiseconds>}.
+    Duration is apportioned across words by character length.
+    """
+    total_cs = max(1, int(round(max(0.1, duration_s) * 100.0)))
+    words_total_len = sum(len(w) for line in lines for w in line.split()) or 1
+
+    formatted_lines: list[str] = []
+    cs_allocated = 0
+    words_flat = [w for line in lines for w in line.split()]
+    total_words = len(words_flat)
+    word_idx = 0
+
+    for line in lines:
+        words = line.split()
+        line_parts: list[str] = []
+        for w in words:
+            word_idx += 1
+            if word_idx == total_words:
+                cs = max(1, total_cs - cs_allocated)
+            else:
+                cs = max(1, int(round(total_cs * (len(w) / words_total_len))))
+                cs_allocated += cs
+            escaped_w = escape_ass_text(w)
+            line_parts.append(f"{{\\k{cs}}}{escaped_w}")
+        formatted_lines.append(" ".join(line_parts))
+
+    return r"\N".join(formatted_lines)
+
 
 def resolve_subtitle_style_for_video(
     width: int,
     height: int,
     *,
     font: str | None = None,
+    cover_top: float | None = None,
+    cover_bottom: float | None = None,
 ) -> dict[str, int | str]:
     """
     Tune ASS style for vertical (9:16) vs landscape sources.
+    When cover_top and cover_bottom are provided, dynamically position and scale
+    the subtitles to sit directly and comfortably inside the blur bar.
 
     Returns kwargs for ``build_ass_document`` / ``generate_subtitles``.
     """
@@ -34,12 +100,32 @@ def resolve_subtitle_style_for_video(
     if is_vertical:
         scale = h / 1080.0
         font_size = max(34, int(round(42 * scale * 1.12)))
-        margin_v = max(64, int(round(h * 0.085)))
         max_chars = max(12, int(round(36 * (w / 1920.0) * 2.2)))
     else:
         font_size = int(config.SUBTITLE_FONT_SIZE)
-        margin_v = int(config.SUBTITLE_MARGIN_V)
         max_chars = int(config.MAX_CHARS_PER_LINE)
+
+    if cover_top is not None and cover_bottom is not None:
+        c_top = max(0.0, min(0.98, float(cover_top)))
+        c_bottom = max(c_top + 0.02, min(1.0, float(cover_bottom)))
+        bar_bottom_from_screen_bottom = (1.0 - c_bottom) * h
+        bar_height = (c_bottom - c_top) * h
+
+        # If blur bar is relatively narrow, scale font so 1-2 lines fit inside
+        max_allowed_font = max(24, int(round(bar_height * 0.45)))
+        font_size = min(font_size, max_allowed_font)
+
+        # In ASS (Alignment=2), margin_v is distance from screen bottom to text baseline.
+        # Vertically center the subtitle text inside the blur bar:
+        ideal_margin_v = bar_bottom_from_screen_bottom + (bar_height - font_size * 1.15) / 2.0
+        min_margin = bar_bottom_from_screen_bottom + 4
+        max_margin = (1.0 - c_top) * h - font_size - 4
+        margin_v = int(round(max(min_margin, min(max_margin, ideal_margin_v))))
+    elif is_vertical:
+        margin_v = max(64, int(round(h * 0.085)))
+    else:
+        margin_v = int(config.SUBTITLE_MARGIN_V)
+
     return {
         "font": font_name,
         "font_size": font_size,
@@ -263,6 +349,56 @@ def expand_segments_for_subtitles(
     return expanded
 
 
+def handle_from_name(name: str) -> str:
+    """
+    Turn a channel name into an @handle: "Kiến Thức Nhân Loại" → "@kienthucnhanloai".
+
+    Accents are stripped and spaces removed so the tag reads the same in any
+    font and is easy to type into a search box.
+    """
+    text = unicodedata.normalize("NFD", str(name or ""))
+    ascii_only = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    ascii_only = ascii_only.replace("đ", "d").replace("Đ", "D")
+    slug = re.sub(r"[^0-9A-Za-z]+", "", ascii_only).lower()
+    return f"@{slug}" if slug else ""
+
+
+def _watermark_style(font_name: str, base_size: int) -> str:
+    """Top-centred channel tag: smaller, semi-transparent, out of the sub's way."""
+    size = max(16, int(base_size * float(config.WATERMARK_SIZE_RATIO)))
+    alpha = max(0, min(255, int(config.WATERMARK_ALPHA)))
+    colour = f"&H{alpha:02X}FFFFFF"
+    return (
+        f"Style: Handle,{font_name},{size},{colour},&H000000FF,"
+        f"&H{alpha:02X}000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,"
+        f"8,40,40,{int(config.WATERMARK_MARGIN_V)},1\n"
+    )
+
+
+def _watermark_events(
+    segments: list[TranscriptSegment],
+    watermark: str | None,
+    duration: float | None,
+) -> list[str]:
+    """One long-running cue holding the channel tag across the whole clip."""
+    tag = str(watermark or "").strip()
+    if not tag:
+        return []
+    end = float(duration or 0.0)
+    if end <= 0:
+        end = max((float(s.end) for s in segments), default=0.0)
+    if end <= 0:
+        return []
+    return [
+        "Dialogue: 0,"
+        + format_ass_timestamp(0.0)
+        + ","
+        + format_ass_timestamp(end)
+        + ",Handle,,0,0,0,,"
+        + escape_ass_text(tag)
+    ]
+
+
 def build_ass_document(
     segments: list[TranscriptSegment],
     *,
@@ -274,6 +410,9 @@ def build_ass_document(
     max_chars_per_line: int | None = None,
     play_res_x: int | None = None,
     play_res_y: int | None = None,
+    watermark: str | None = None,
+    watermark_duration: float | None = None,
+    subtitle_preset: str | None = None,
 ) -> str:
     """Build a full ASS file contents string."""
     font_name = font or config.SUBTITLE_FONT
@@ -289,6 +428,17 @@ def build_ass_document(
     res_x = int(play_res_x or 1920)
     res_y = int(play_res_y or 1080)
 
+    # Preset styling
+    preset_key = (subtitle_preset or "classic_white").strip().lower()
+    preset_cfg = SUBTITLE_PRESETS.get(preset_key, SUBTITLE_PRESETS["classic_white"])
+    primary_c = preset_cfg["primary_colour"]
+    secondary_c = preset_cfg["secondary_colour"]
+    outline_c = preset_cfg["outline_colour"]
+    back_c = preset_cfg["back_colour"]
+    bold_val = preset_cfg["bold"]
+    outline_final = max(1, outline_w + preset_cfg.get("outline_offset", 0))
+    is_karaoke = bool(preset_cfg.get("karaoke", False))
+
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -302,15 +452,17 @@ def build_ass_document(
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font_name},{size},&H00FFFFFF,&H000000FF,"
-        f"&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,{outline_w},0,"
+        f"Style: Default,{font_name},{size},{primary_c},{secondary_c},"
+        f"{outline_c},{back_c},{bold_val},0,0,0,100,100,0,0,1,{outline_final},0,"
         f"{align},40,40,{margin},1\n"
-        "\n"
+        + _watermark_style(font_name, size)
+        + "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
 
-    events: list[str] = []
+    tag_events = _watermark_events(segments, watermark, watermark_duration)
+    events: list[str] = list(tag_events)
     display_segments = expand_segments_for_subtitles(
         segments,
         max_chars_per_line=max_chars,
@@ -327,12 +479,17 @@ def build_ass_document(
         lines = wrap_subtitle_lines(display, max_chars=max_chars, max_lines=2)
         if not lines:
             continue
-        body = escape_ass_text("\n".join(lines))
+        duration_s = max(0.05, float(seg.end) - float(seg.start))
+        if is_karaoke:
+            body = _format_karaoke_lines(lines, duration_s)
+        else:
+            body = r"\N".join(escape_ass_text(line) for line in lines)
         start = format_ass_timestamp(seg.start)
         end = format_ass_timestamp(seg.end)
         events.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{body}")
 
-    if not events:
+    if len(events) == len(tag_events):
+        # Only the channel tag would be burned in: the caller expected subtitles.
         raise SubtitleError("No subtitle events to write (empty translations/text).")
 
     return header + "\n".join(events) + "\n"

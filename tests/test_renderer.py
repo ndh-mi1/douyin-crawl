@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -88,6 +89,47 @@ def test_build_video_filters_cover_uses_boxblur_not_drawbox() -> None:
     assert "crop=" in graph
     assert "overlay=0:H-h" in graph
     assert "ass=filename='" in graph
+    assert "[vout]" in graph
+
+
+def test_cover_band_reaches_the_chinese_subtitles_on_vertical_clips() -> None:
+    """Douyin burns them at ~68-76% height; a thin bottom strip misses them."""
+    from core.renderer import cover_bar_ratio
+
+    assert cover_bar_ratio((720, 1280)) >= 0.30
+    # Landscape keeps them near the edge, so a tall band would eat the picture.
+    assert cover_bar_ratio((1280, 720)) < 0.25
+    # Unknown size falls back to the vertical setting, which is the common case.
+    assert cover_bar_ratio(None) == cover_bar_ratio((720, 1280))
+
+
+def test_cover_band_clean_single_overlay() -> None:
+    """Cover band applies clean boxblur overlay without double seam artifacts."""
+    fake = Path("D:/project/temp/file.ass")
+    with patch.object(Path, "resolve", return_value=fake):
+        with patch("core.renderer.config.COVER_OLD_SUBS", True):
+            _, graph = build_video_filters(fake, video_size=(720, 1280))
+
+    assert "split=2" in graph
+    assert "overlay=0:H-h" in graph
+    assert "boxblur=" in graph
+
+
+def test_build_video_filters_custom_cover_top_bottom() -> None:
+    """User drags top and bottom handles to define custom cover band."""
+    fake = Path("D:/project/temp/file.ass")
+    with patch.object(Path, "resolve", return_value=fake):
+        mode, graph = build_video_filters(
+            fake,
+            cover_old_subs=True,
+            cover_top=0.68,
+            cover_bottom=0.90,
+        )
+    assert mode == "-filter_complex"
+    assert "split=2" in graph
+    # Height is 0.90 - 0.68 = 0.22
+    assert "crop=iw:ih*0.2200:0:ih*0.6800" in graph
+    assert "overlay=0:H*0.6800" in graph
     assert "[vout]" in graph
 
 

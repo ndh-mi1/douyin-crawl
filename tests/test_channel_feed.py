@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import config
-from core.errors import PipelineError
+from core.errors import DouyinSourceError, PipelineError
 
 from core.channel_feed import (
     ChannelConfig,
@@ -17,10 +17,14 @@ from core.channel_feed import (
     FeedState,
     load_feed_config,
     load_feed_state,
+    migrate_feed_state,
     pick_next_metas,
+    progress_for_channel,
+    refresh_catalog_for_channel,
     save_feed_config,
     save_feed_state,
 )
+from core.douyin_source.types import DouyinVideoMeta
 from core.douyin_source.state import mark_ingested
 
 CHANNEL_A = "https://www.douyin.com/user/AAA"
@@ -455,3 +459,243 @@ def test_each_channel_keeps_its_own_cursor(tmp_path: Path, monkeypatch) -> None:
     assert [m.video_id for m in pick_next_metas(cfg, state, CHANNEL_A)] == ["a2"]
     # Finishing a clip in A must not move B along.
     assert [m.video_id for m in pick_next_metas(cfg, state, CHANNEL_B)] == ["b1"]
+
+
+def test_one_channel_can_hold_multiple_douyin_users() -> None:
+    cfg = FeedConfig.from_dict(
+        {
+            "channels": [
+                {"name": "Gộp chủ đề", "urls": [CHANNEL_A, CHANNEL_B]},
+            ]
+        }
+    )
+    channel = cfg.channels[0]
+    assert channel.urls == [CHANNEL_A, CHANNEL_B]
+    assert channel.url == CHANNEL_A
+    assert cfg.channel_by_url(CHANNEL_B) is channel
+    assert cfg.channel_by_url(CHANNEL_A) is channel
+
+
+def test_refresh_catalog_merges_all_source_users(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+
+    channel = ChannelConfig(name="Gộp", urls=[CHANNEL_A, CHANNEL_B])
+    cfg = FeedConfig(channels=[channel])
+    save_feed_config(cfg)
+
+    def fake_discover(url: str, limit: int) -> list[DouyinVideoMeta]:
+        if url.endswith("AAA"):
+            return [
+                DouyinVideoMeta(
+                    video_id="a1",
+                    webpage_url="https://x/a1",
+                    title="A",
+                )
+            ]
+        return [
+            DouyinVideoMeta(
+                video_id="b1",
+                webpage_url="https://x/b1",
+                title="B",
+            )
+        ]
+
+    monkeypatch.setattr(feed, "discover_account_catalog", fake_discover)
+    monkeypatch.setattr(feed, "expand_douyin_url", lambda u: u)
+    monkeypatch.setattr(feed, "extract_douyin_url", lambda u: u)
+    monkeypatch.setattr(feed, "reject_if_note", lambda u: None)
+
+    feed.refresh_catalog_for_channel(cfg, channel)
+    state = load_feed_state()
+    progress = progress_for_channel(state, channel)
+    assert [row["video_id"] for row in progress.catalog] == ["a1", "b1"]
+
+
+def test_migrate_merges_legacy_url_state_into_one_channel(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("core.channel_feed._config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr("core.channel_feed._state_path", lambda: tmp_path / "feed_state.json")
+
+    channel = ChannelConfig(name="Gộp", urls=[CHANNEL_A, CHANNEL_B])
+    cfg = FeedConfig(channels=[channel])
+    save_feed_config(cfg)
+
+    state = FeedState(
+        channels={
+            CHANNEL_A: ChannelProgress(catalog=_catalog("a1")),
+            CHANNEL_B: ChannelProgress(catalog=_catalog("b1")),
+        }
+    )
+    migrated = migrate_feed_state(state, cfg)
+    progress = progress_for_channel(migrated, channel)
+    assert [row["video_id"] for row in progress.catalog] == ["a1", "b1"]
+
+
+def test_one_channel_run_does_not_block_another_channel_today(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Channel A ran today must not skip channel B when B is run with force."""
+    cfg = _cfg(CHANNEL_A, CHANNEL_B, daily_limit=1, gemini_polish=False)
+    feed = _feed_run_env(tmp_path, monkeypatch, cfg)
+    today = feed._today_key()
+    save_feed_state(
+        FeedState(
+            last_run_dates={cfg.channels[0].channel_id: today},
+            channels={
+                cfg.channels[0].channel_id: ChannelProgress(catalog=_catalog("a1")),
+                cfg.channels[1].channel_id: ChannelProgress(catalog=_catalog("b1")),
+            },
+        )
+    )
+    seen: list[str] = []
+
+    def fake_pipeline(video_path, **kw):
+        seen.append(Path(video_path).stem)
+        return SimpleNamespace(job_id="job", output=None)
+
+    monkeypatch.setattr(feed, "run_pipeline", fake_pipeline)
+    target = cfg.channels[1].channel_id
+    result = feed.run_channel_feed(force=True, only_channel_id=target)
+    assert seen == ["b1"]
+    assert result["status"] == "ok"
+
+
+def test_scheduler_runs_one_channel_at_a_time(tmp_path: Path, monkeypatch) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+    cfg = _cfg(CHANNEL_A, CHANNEL_B, daily_limit=1)
+    save_feed_config(cfg)
+    save_feed_state(FeedState())
+
+    calls: list[str] = []
+
+    def fake_run(*, force=False, only_channel_id=""):
+        calls.append(only_channel_id)
+        st = feed.load_feed_state()
+        st.last_run_dates[only_channel_id] = feed._today_key()
+        feed.save_feed_state(st)
+        return {"status": "ok", "processed": 0, "channels": []}
+
+    monkeypatch.setattr(feed, "run_channel_feed", fake_run)
+    assert feed.run_channel_feed_if_needed() is not None
+    assert feed.run_channel_feed_if_needed() is not None
+    assert feed.run_channel_feed_if_needed() is None
+    assert calls == [cfg.channels[0].channel_id, cfg.channels[1].channel_id]
+
+
+def test_refresh_keeps_cached_catalog_when_discovery_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import core.channel_feed as feed
+
+    monkeypatch.setattr(feed, "_config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr(feed, "_state_path", lambda: tmp_path / "feed_state.json")
+
+    channel = ChannelConfig(name="Giữ cache", urls=[CHANNEL_A])
+    cfg = FeedConfig(channels=[channel])
+    save_feed_config(cfg)
+    save_feed_state(
+        FeedState(
+            channels={
+                channel.channel_id: ChannelProgress(catalog=_catalog("keep1", "keep2"))
+            }
+        )
+    )
+
+    def fail_discover(url: str, limit: int):
+        raise DouyinSourceError("Không đọc được video nào từ trang kênh.")
+
+    monkeypatch.setattr(feed, "discover_account_catalog", fail_discover)
+    monkeypatch.setattr(feed, "expand_douyin_url", lambda u: u)
+    monkeypatch.setattr(feed, "extract_douyin_url", lambda u: u)
+    monkeypatch.setattr(feed, "reject_if_note", lambda u: None)
+
+    state = feed.refresh_catalog_for_channel(cfg, channel)
+    progress = progress_for_channel(state, channel)
+    assert [row["video_id"] for row in progress.catalog] == ["keep1", "keep2"]
+    assert progress.last_error
+
+
+def test_purge_channel_media_deletes_outputs_jobs_and_sources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.channel_feed import add_channel, purge_channel_media, remove_channel
+    from core.pipeline import JobStatus, write_status
+
+    monkeypatch.setattr("core.channel_feed._config_path", lambda: tmp_path / "feed_config.json")
+    monkeypatch.setattr("core.channel_feed._state_path", lambda: tmp_path / "feed_state.json")
+
+    jobs = tmp_path / "jobs"
+    out = tmp_path / "output"
+    publish = out / "reels"
+    douyin = tmp_path / "temp" / "douyin"
+    for path in (jobs, out, publish, douyin):
+        path.mkdir(parents=True)
+
+    monkeypatch.setattr(config, "JOBS_DIR", jobs)
+    monkeypatch.setattr(config, "OUTPUT_DIR", out)
+    monkeypatch.setattr(config, "PUBLISH_DIR", publish)
+    monkeypatch.setattr(config, "TEMP_DIR", tmp_path / "temp")
+
+    channel = add_channel(url=CHANNEL_A, name="Kênh A")
+    cid = channel.channel_id
+
+    mp4 = out / "vid1_vi.mp4"
+    mp4.write_bytes(b"MP4")
+    pub_dir = publish / "vid1_vi"
+    pub_dir.mkdir()
+    (pub_dir / "cover.jpg").write_bytes(b"JPG")
+    src_dir = douyin / "vid1"
+    src_dir.mkdir()
+    (src_dir / "vid1.mp4").write_bytes(b"src")
+
+    job_dir = jobs / "job-vid1"
+    job_dir.mkdir()
+    write_status(
+        job_dir / "status.json",
+        JobStatus(
+            job_id="job-vid1",
+            status="done",
+            stage="done",
+            progress=100.0,
+            output=str(mp4),
+            artifacts={
+                "feed_channel_id": cid,
+                "douyin_video_id": "vid1",
+                "cover": str(pub_dir / "cover.jpg"),
+            },
+        ),
+    )
+
+    save_feed_state(
+        FeedState(
+            channels={
+                cid: ChannelProgress(
+                    catalog=_catalog("vid1", "vid2"),
+                    completed=["vid1"],
+                )
+            }
+        )
+    )
+
+    deleted = purge_channel_media(cid, channel)
+    assert deleted["outputs"] == 1
+    assert deleted["jobs"] == 1
+    assert deleted["sources"] == 1
+    assert not mp4.is_file()
+    assert not pub_dir.is_dir()
+    assert not src_dir.is_dir()
+    assert not job_dir.is_dir()
+
+    ok, stats = remove_channel(cid, purge_media=False)
+    assert ok
+    assert stats == {}
+    assert load_feed_config().channels == []
