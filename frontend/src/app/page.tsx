@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import { getDownloadUrl } from "@/lib/api";
 import {
   Download,
   ArrowRight,
@@ -135,7 +136,7 @@ export default function HomePage() {
                 )}
 
                 <a
-                  href="/api/app/download"
+                  href={getDownloadUrl()}
                   className="group inline-flex items-center justify-center gap-2 rounded-full glow-dark-btn text-cream px-6 py-3 font-mono text-xs font-semibold uppercase tracking-wider transition-all"
                 >
                   <Download className="h-3.5 w-3.5 text-lime transition-transform group-hover:-translate-y-0.5" />
@@ -565,7 +566,7 @@ export default function HomePage() {
               </div>
 
               <a
-                href="/api/app/download"
+                href={getDownloadUrl()}
                 className="w-full text-center rounded-full bg-lime hover:bg-lime-hover text-background py-3 font-mono text-xs font-bold uppercase tracking-wider glow-lime transition-all"
               >
                 Tải App Windows
@@ -820,7 +821,7 @@ export default function HomePage() {
               </button>
             )}
             <a
-              href="/api/app/download"
+              href={getDownloadUrl()}
               className="inline-flex items-center gap-2 rounded-full glow-dark-btn px-8 py-3.5 font-mono text-xs font-bold uppercase tracking-wider text-cream transition-all"
             >
               <Download className="h-4 w-4 text-lime" />

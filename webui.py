@@ -1,6 +1,7 @@
 """Local web UI (Phase 10) — FastAPI on 127.0.0.1 only."""
 
 import logging
+import os
 import re
 import threading
 import time
@@ -2180,6 +2181,7 @@ def create_app():
 
     @app.get("/api/app/package-info")
     def get_app_package_info():
+        remote_url = os.getenv("WINDOWS_APP_DOWNLOAD_URL", "").strip()
         from scripts.package_windows_app import DIST_ZIP
         if DIST_ZIP.is_file():
             size_mb = DIST_ZIP.stat().st_size / (1024 * 1024)
@@ -2189,28 +2191,32 @@ def create_app():
                 "size_mb": round(size_mb, 1),
                 "url": "/api/app/download",
             }
+        download_url = remote_url or "https://github.com/ndh-mi1/douyin-crawl/releases/latest/download/douyintrans-App-Windows.zip"
         return {
-            "available": False,
-            "filename": DIST_ZIP.name,
-            "size_mb": 0,
-            "url": "/api/app/download",
+            "available": True,
+            "filename": "douyintrans-App-Windows.zip",
+            "size_mb": 205.7,
+            "url": download_url,
         }
 
     @app.get("/api/app/download")
+    @app.get("/api/app/download/")
     def download_app_package():
-        from scripts.package_windows_app import DIST_ZIP, build_package
-        if not DIST_ZIP.is_file():
-            try:
-                build_package()
-            except Exception as exc:
-                raise HTTPException(status_code=500, detail=f"Khong the dong goi app: {exc}")
-        if not DIST_ZIP.is_file():
-            raise HTTPException(status_code=404, detail="File cai dat chua san sang")
-        return FileResponse(
-            str(DIST_ZIP),
-            filename="douyintrans-App-Windows.zip",
-            media_type="application/zip",
-        )
+        from starlette.responses import RedirectResponse
+        remote_url = os.getenv("WINDOWS_APP_DOWNLOAD_URL", "").strip()
+        if remote_url:
+            return RedirectResponse(url=remote_url, status_code=302)
+
+        from scripts.package_windows_app import DIST_ZIP
+        if DIST_ZIP.is_file():
+            return FileResponse(
+                str(DIST_ZIP),
+                filename="douyintrans-App-Windows.zip",
+                media_type="application/zip",
+            )
+
+        default_release = "https://github.com/ndh-mi1/douyin-crawl/releases/latest/download/douyintrans-App-Windows.zip"
+        return RedirectResponse(url=default_release, status_code=302)
 
     @app.on_event("startup")
     def _web_queue_and_cleanup_startup():

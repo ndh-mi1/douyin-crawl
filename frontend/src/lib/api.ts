@@ -1,12 +1,17 @@
 import { Account, ChannelItem, JobLiveFields, LibraryItem } from "@/types";
 
-const getApiBase = () => {
+export const getApiBase = () => {
   if (process.env.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
   }
   if (typeof window === "undefined") return "http://127.0.0.1:8765";
   if (window.location.port === "3000") return "http://127.0.0.1:8765";
   return "";
+};
+
+export const getDownloadUrl = () => {
+  const base = getApiBase();
+  return base ? `${base}/api/app/download` : "/api/app/download";
 };
 
 export async function fetchApi<T>(

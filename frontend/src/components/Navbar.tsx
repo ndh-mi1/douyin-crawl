@@ -16,6 +16,7 @@ import {
   Home,
 } from "lucide-react";
 import BrandLogo from "@/components/BrandLogo";
+import { getDownloadUrl } from "@/lib/api";
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -106,7 +107,7 @@ export default function Navbar() {
         <div className="flex items-center gap-3">
           {/* Windows Download */}
           <a
-            href="/api/app/download"
+            href={getDownloadUrl()}
             className="hidden sm:inline-flex items-center gap-2 rounded-full glow-dark-btn px-4 py-2 text-xs font-mono uppercase tracking-wider text-cream transition-all"
           >
             <Download className="h-3.5 w-3.5 text-lime" />
