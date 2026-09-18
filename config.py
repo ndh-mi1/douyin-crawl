@@ -290,6 +290,8 @@ DOUYIN_DEFAULT_LIMIT = int(os.getenv("DOUYIN_DEFAULT_LIMIT", "4"))
 DOUYIN_COOKIES_FILE = os.getenv("DOUYIN_COOKIES_FILE", "").strip()
 # yt-dlp --cookies-from-browser value, e.g. chrome / edge / firefox (user's own browser).
 DOUYIN_COOKIES_FROM_BROWSER = os.getenv("DOUYIN_COOKIES_FROM_BROWSER", "").strip()
+# Video acquisition strategy: auto (smart: browser first, fallback yt-dlp) | browser | ytdlp
+DOUYIN_ACQUIRE_STRATEGY = os.getenv("DOUYIN_ACQUIRE_STRATEGY", "auto").strip().lower()
 
 # Channel listing. yt-dlp has no Douyin *user page* extractor and plain HTTP
 # gets the captcha interstitial, so a real browser drives the profile page and

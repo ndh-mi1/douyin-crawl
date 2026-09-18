@@ -260,3 +260,68 @@ def test_extract_flat_entries_mocked() -> None:
         )
     assert len(metas) == 1
     assert metas[0].video_id == "a1"
+
+
+def test_get_default_strategy_returns_smart() -> None:
+    from core.douyin_source.strategies.base import get_default_strategy
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+
+    strat = get_default_strategy()
+    assert isinstance(strat, SmartAcquisitionStrategy)
+    assert strat.name == "smart"
+
+
+def test_smart_strategy_calls_browser(tmp_path: Path) -> None:
+    from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+
+    dummy_meta = DouyinVideoMeta(video_id="123", webpage_url="https://www.douyin.com/video/123")
+    dummy_res = AcquireResult(local_path=tmp_path / "123.mp4", meta=dummy_meta)
+
+    with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
+        with patch.object(BrowserAcquisitionStrategy, "acquire", return_value=dummy_res) as mock_acquire:
+            strat = SmartAcquisitionStrategy()
+            res = strat.acquire(dummy_meta, work_dir=tmp_path)
+            assert res.local_path == tmp_path / "123.mp4"
+            mock_acquire.assert_called_once()
+
+
+def test_smart_strategy_falls_back_to_ytdlp(tmp_path: Path) -> None:
+    from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+    from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+
+    dummy_meta = DouyinVideoMeta(video_id="456", webpage_url="https://www.douyin.com/video/456")
+    dummy_res = AcquireResult(local_path=tmp_path / "456.mp4", meta=dummy_meta)
+
+    with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
+        with patch.object(
+            BrowserAcquisitionStrategy, "acquire", side_effect=DouyinSourceError("browser timeout")
+        ):
+            with patch.object(YtDlpStrategy, "acquire", return_value=dummy_res) as mock_ytdlp:
+                strat = SmartAcquisitionStrategy()
+                res = strat.acquire(dummy_meta, work_dir=tmp_path)
+                assert res.local_path == tmp_path / "456.mp4"
+                mock_ytdlp.assert_called_once()
+
+
+def test_ytdlp_acquire_falls_back_to_browser(tmp_path: Path) -> None:
+    from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
+    from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+
+    class FailProc:
+        returncode = 1
+        stdout = ""
+        stderr = "ERROR: Fresh cookies (not necessarily logged in) are needed"
+
+    dummy_meta = DouyinVideoMeta(video_id="789", webpage_url="https://www.douyin.com/video/789")
+    dummy_res = AcquireResult(local_path=tmp_path / "789.mp4", meta=dummy_meta)
+
+    with patch("core.douyin_source.strategies.ytdlp._run_yt_dlp", return_value=FailProc()):
+        with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
+            with patch.object(BrowserAcquisitionStrategy, "acquire", return_value=dummy_res) as mock_b:
+                strat = YtDlpStrategy()
+                res = strat.acquire(dummy_meta, work_dir=tmp_path)
+                assert res.local_path == tmp_path / "789.mp4"
+                mock_b.assert_called_once()
+

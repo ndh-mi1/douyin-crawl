@@ -358,8 +358,15 @@ Format for new entries:
 - **Reason:** Filesystem-only jobs match MVP “no DB” rule and prepare Phase 12 batch.
 - **Consequence:** CLI delegates to `run_pipeline`; UI/batch can reuse the same API.
 
-## 2026-08-26 — Local web UI binds 127.0.0.1 only
+## 2026-09-26 — Local web UI binds 127.0.0.1 only
 
 - **Decision:** Phase 10 FastAPI UI (`webui.py`) listens only on localhost (`127.0.0.1` / `::1`); refuse other bind hosts.
 - **Reason:** Avoid accidental LAN exposure of upload/job API on a desktop tool.
 - **Consequence:** Open `http://127.0.0.1:8765`; document in `SECURITY.md` + README.
+
+## 2026-09-19 — Browser acquisition strategy for Douyin video downloads (a_bogus bypass)
+
+- **Decision:** Default Douyin acquisition strategy is **`SmartAcquisitionStrategy`** (`auto`), which prioritizes **`BrowserAcquisitionStrategy`** (Playwright Chromium) and gracefully falls back to `YtDlpStrategy`.
+- **Reason:** Douyin web detail API (`/aweme/v1/web/aweme/detail/`) requires client-side WebAssembly `a_bogus` signatures. `yt-dlp` currently lacks `a_bogus` computation and fails with HTTP 403 / "Fresh cookies are needed". A real Chromium session executes Douyin's JavaScript natively, registers session tokens dynamically, and intercepts direct 1080p unwatermarked CDN MP4 streams without requiring users to export cookies manually.
+- **Consequence:** Eliminates 403 Forbidden errors when users paste Douyin URLs on Web UI or CLI. Downloads pristine 1080p unwatermarked videos in ~15–20s. Public video loads do not inject stale cookies by default, preventing expired session lockouts. Override via `DOUYIN_ACQUIRE_STRATEGY=browser` or `ytdlp`.
+

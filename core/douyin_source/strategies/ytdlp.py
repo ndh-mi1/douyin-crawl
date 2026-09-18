@@ -239,6 +239,27 @@ class YtDlpStrategy(MediaAcquisitionStrategy):
                     "Link Douyin này là bài NOTE (ảnh/chữ), không phải video. "
                     "Hãy chọn link có /video/... để dịch & lồng tiếng."
                 )
+
+            try:
+                from core.douyin_source.strategies.browser import (
+                    BrowserAcquisitionStrategy,
+                    browser_available,
+                )
+
+                if browser_available():
+                    logger.warning(
+                        "yt-dlp failed on %s (%s). Falling back to browser acquisition...",
+                        url,
+                        detail[:180],
+                    )
+                    return BrowserAcquisitionStrategy(timeout_s=self.timeout_s).acquire(
+                        meta, work_dir=work_dir
+                    )
+            except DouyinSourceError:
+                raise
+            except Exception as b_exc:
+                logger.warning("Browser fallback failed: %s", b_exc)
+
             raise DouyinSourceError(
                 _format_yt_dlp_failure(f"download {url!r}", detail)
             )

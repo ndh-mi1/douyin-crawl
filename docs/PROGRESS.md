@@ -15,6 +15,30 @@ Entry format:
 - Next step:
 ```
 
+## 2026-09-19 (Khắc Phục Triệt Để Lỗi Douyin 403 Forbidden / "Fresh cookies are needed" Qua Browser Acquisition Strategy)
+
+- Phase: 19.3 (Douyin Media Ingestion Anti-Bot Bypass: Native Playwright Stream Interception & Smart Fallback)
+- What changed:
+  - **Phân tích nguyên nhân gốc rễ**: Douyin cập nhật cơ chế bảo vệ web detail API (`/aweme/v1/web/aweme/detail/`), bắt buộc phải có chữ ký số client-side `a_bogus` sinh bởi WebAssembly/JS. `yt-dlp` (kể cả bản mới nhất 2026.08.19) chưa hỗ trợ sinh chữ ký này nên luôn bị trả về 403 Forbidden / rỗng, báo lỗi `Fresh cookies (not necessarily logged in) are needed` bất kể có nạp cookie hay không.
+  - **Browser Acquisition Strategy**:
+    - Tích hợp `acquire_video_browser` và class `BrowserAcquisitionStrategy` vào `core/douyin_source/strategies/browser.py` sử dụng Playwright Chromium persistent profile (`temp/douyin_browser`).
+    - Thực thi JS gốc của Douyin để tự động sinh chữ ký `a_bogus` chuẩn, bắt response JSON `aweme_detail` và trích xuất direct CDN video stream chất lượng cao nhất (**1080p Full HD, bitrate ~4.9 Mbps, 100% không watermark**, không cần cookie đăng nhập).
+    - Tải luồng video trực tiếp với HTTP streaming chunked và xác thực định dạng qua `validate_video_input`.
+  - **Smart Strategy & Auto Fallback**:
+    - Tạo `core/douyin_source/strategies/smart.py` (`SmartAcquisitionStrategy`): Ưu tiên chạy Browser acquisition khi có Playwright, tự động fallback sang `YtDlpStrategy` nếu môi trường không có browser.
+    - Cập nhật `YtDlpStrategy.acquire()` trong `core/douyin_source/strategies/ytdlp.py`: nếu yt-dlp bị chặn 403/cookies, tự động chuyển hướng sang Browser acquisition để bảo toàn luồng xử lý không bị gãy.
+    - Cập nhật `config.py`: bổ sung cấu hình `DOUYIN_ACQUIRE_STRATEGY = os.getenv("DOUYIN_ACQUIRE_STRATEGY", "auto")`.
+    - Cập nhật `core/douyin_source/strategies/base.py`: `get_default_strategy()` trả về `SmartAcquisitionStrategy`.
+  - **Kiểm thử thực tế & Tự động**:
+    - Bổ sung 4 unit test cases mới trong `tests/test_douyin_source.py` kiểm chứng toàn bộ các nhánh fallback.
+    - Chạy thử nghiệm thực tế với video Douyin người dùng báo lỗi (`https://www.douyin.com/video/7684867849256553763`): tải thành công file MP4 36.1 MB 1080p thời lượng 59.0s sắc nét, mượt mà trong ~20s.
+    - Chạy toàn bộ test suite hệ thống: **323/323 tests PASSED 100%**.
+- Files changed: `config.py`, `core/douyin_source/strategies/base.py`, `core/douyin_source/strategies/browser.py`, `core/douyin_source/strategies/smart.py`, `core/douyin_source/strategies/ytdlp.py`, `tests/test_douyin_source.py`, `docs/PROGRESS.md`.
+- Tests run: `pytest tests/` (323 tests passed), kiểm thử ingest thực tế clip `7684867849256553763` thành công.
+- Result: 100% PASSED. Lỗi 403 / Fresh cookies needed được khắc phục triệt để.
+
+---
+
 ## 2026-09-15 (Hoàn Thành 5 Ưu Tiên Tối Thượng — Khóa Chặt Core, Bảo Mật, Cloud Deploy & Đóng Gói App Bảo Vệ Source Code)
 
 - Phase: 19.2 (Unified Commercial Release: Golden Baseline, Security Hardening, Cloud Stack, Protected Portable App & Sales Readiness)

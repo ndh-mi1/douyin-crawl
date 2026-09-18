@@ -18,12 +18,15 @@ import json
 import logging
 import os
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 import config
+from core.douyin_source.strategies.base import MediaAcquisitionStrategy
 from core.douyin_source.strategies.ytdlp import resolve_cookies_file
-from core.douyin_source.types import DouyinVideoMeta
+from core.douyin_source.types import AcquireResult, DouyinVideoMeta
+from core.downloader import validate_video_input
 from core.errors import DouyinSourceError
 
 logger = logging.getLogger(__name__)
@@ -299,3 +302,291 @@ def dump_debug(metas: list[DouyinVideoMeta], path: Path) -> None:
         ),
         encoding="utf-8",
     )
+
+
+def acquire_video_browser(
+    meta: DouyinVideoMeta,
+    *,
+    work_dir: Path,
+    timeout_s: float = 60.0,
+    headless: bool | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> AcquireResult:
+    """Acquire one Douyin video by driving Chromium to bypass a_bogus / 403 anti-bot."""
+    try:
+        from playwright.sync_api import TimeoutError as PwTimeout
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise DouyinSourceError(_INSTALL_HINT) from exc
+
+    work_dir = Path(work_dir).expanduser()
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    url = (meta.webpage_url or "").strip()
+    if not url and meta.video_id and meta.video_id != "unknown":
+        url = f"https://www.douyin.com/video/{meta.video_id}"
+    if not url:
+        raise DouyinSourceError("Không xác định được URL video Douyin để tải.")
+
+    if headless is None:
+        headless = bool(config.DOUYIN_BROWSER_HEADLESS)
+
+    # For single video acquisition, public web player does not need cookies.
+    # Only load cookies if explicitly configured via DOUYIN_COOKIES_FILE env var to avoid stale token blocks.
+    cookies = _load_cookies() if config.DOUYIN_COOKIES_FILE else []
+
+    def note(msg: str) -> None:
+        logger.info("douyin browser acquire: %s", msg)
+        if on_progress:
+            on_progress(msg)
+
+    def extract_play_url_and_meta(detail: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+        extracted_info: dict[str, Any] = {}
+        if not isinstance(detail, dict):
+            return None, extracted_info
+
+        extracted_info["title"] = detail.get("desc")
+        author = detail.get("author")
+        if isinstance(author, dict):
+            extracted_info["uploader_id"] = author.get("nickname") or author.get("unique_id")
+        dur = detail.get("duration")
+        if dur:
+            try:
+                extracted_info["duration_s"] = float(dur) / 1000.0
+            except (TypeError, ValueError):
+                pass
+
+        video = detail.get("video")
+        if not isinstance(video, dict):
+            return None, extracted_info
+
+        cover = video.get("cover")
+        if isinstance(cover, dict) and cover.get("url_list"):
+            extracted_info["thumbnail"] = cover["url_list"][0]
+
+        # 1. Check bit_rate for highest quality unwatermarked stream (1080p > 720p > etc.)
+        bitrates = video.get("bit_rate")
+        if isinstance(bitrates, list) and bitrates:
+            for item in bitrates:
+                if not isinstance(item, dict):
+                    continue
+                gear = str(item.get("gear_name") or "")
+                play_item = item.get("play_addr")
+                if isinstance(play_item, dict):
+                    u_list = play_item.get("url_list")
+                    if isinstance(u_list, list) and u_list:
+                        if "1080" in gear:
+                            return u_list[0], extracted_info
+
+            for item in bitrates:
+                if isinstance(item, dict) and isinstance(item.get("play_addr"), dict):
+                    u_list = item["play_addr"].get("url_list")
+                    if isinstance(u_list, list) and u_list:
+                        return u_list[0], extracted_info
+
+        # 2. Fallback to play_addr.url_list
+        play_addr = video.get("play_addr")
+        if isinstance(play_addr, dict):
+            u_list = play_addr.get("url_list")
+            if isinstance(u_list, list) and u_list:
+                return u_list[0], extracted_info
+
+        return None, extracted_info
+
+    def run_session(run_headless: bool) -> tuple[str, dict[str, Any]]:
+        profile_dir = Path(config.DOUYIN_BROWSER_PROFILE_DIR)
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
+        found_stream_url: str | None = None
+        found_meta: dict[str, Any] = {}
+
+        with sync_playwright() as pw:
+            try:
+                context = pw.chromium.launch_persistent_context(
+                    str(profile_dir),
+                    headless=run_headless,
+                    user_agent=_USER_AGENT,
+                    locale="zh-CN",
+                    viewport={"width": 1280, "height": 900},
+                    args=["--disable-blink-features=AutomationControlled"],
+                )
+            except Exception as exc:
+                raise DouyinSourceError(f"{_INSTALL_HINT}\n  Chi tiết: {exc}") from exc
+
+            if cookies:
+                try:
+                    context.add_cookies(cookies)
+                except Exception as exc:
+                    logger.warning("Bỏ qua cookies không hợp lệ: %s", exc)
+
+            context.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+            )
+            page = context.pages[0] if context.pages else context.new_page()
+
+            def on_response(response) -> None:
+                nonlocal found_stream_url, found_meta
+                r_url = response.url
+                if "aweme/detail" in r_url or "web/aweme/detail" in r_url:
+                    try:
+                        payload = response.json()
+                    except Exception:
+                        return
+                    if isinstance(payload, dict):
+                        detail = payload.get("aweme_detail")
+                        if isinstance(detail, dict):
+                            s_url, s_meta = extract_play_url_and_meta(detail)
+                            if s_url and not found_stream_url:
+                                found_stream_url = s_url
+                                found_meta.update(s_meta)
+
+            page.on("response", on_response)
+
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            except PwTimeout as exc:
+                context.close()
+                raise DouyinSourceError("Douyin không phản hồi (quá 30 giây).") from exc
+
+            def looks_like_captcha() -> bool:
+                title = (page.title() or "").lower()
+                page_url = (page.url or "").lower()
+                return any(h in title or h in page_url for h in ("验证码", "captcha"))
+
+            if looks_like_captcha() and not run_headless:
+                note("Douyin hỏi xác minh — làm theo cửa sổ vừa mở, tôi sẽ đợi.")
+                wait_until = time.monotonic() + float(config.DOUYIN_BROWSER_LOGIN_WAIT_S)
+                while time.monotonic() < wait_until:
+                    page.wait_for_timeout(2000)
+                    if found_stream_url or not looks_like_captcha():
+                        note("Đã qua xác minh, tiếp tục tải video.")
+                        break
+
+            deadline = time.monotonic() + min(timeout_s, 25.0)
+            while time.monotonic() < deadline:
+                if found_stream_url:
+                    break
+                try:
+                    v_info = page.evaluate('''() => {
+                        const videos = Array.from(document.querySelectorAll('video'));
+                        return videos.map(v => ({
+                            src: v.src || (v.querySelector('source') ? v.querySelector('source').src : ''),
+                            duration: v.duration
+                        }));
+                    }''')
+                    if isinstance(v_info, list):
+                        for v in v_info:
+                            if isinstance(v, dict) and v.get("duration") and v["duration"] > 3:
+                                src = v.get("src")
+                                if src and src.startswith("http"):
+                                    found_stream_url = src
+                                    if "duration_s" not in found_meta:
+                                        found_meta["duration_s"] = float(v["duration"])
+                                    break
+                except Exception:
+                    pass
+                if found_stream_url:
+                    break
+                page.wait_for_timeout(500)
+
+            hit_captcha = looks_like_captcha()
+            context.close()
+
+            if hit_captcha and not found_stream_url:
+                raise _CaptchaBlocked()
+
+            if not found_stream_url:
+                raise DouyinSourceError(
+                    f"Không tìm thấy luồng video từ link Douyin {url}. "
+                    "Vui lòng kiểm tra lại link video hợp lệ."
+                )
+
+            return found_stream_url, found_meta
+
+    try:
+        stream_url, extra_meta = run_session(headless)
+    except _CaptchaBlocked:
+        if headless:
+            note("Douyin hỏi captcha — mở cửa sổ trình duyệt để bạn xác minh.")
+            try:
+                stream_url, extra_meta = run_session(False)
+            except _CaptchaBlocked as exc:
+                raise DouyinSourceError(
+                    "Douyin chặn bằng captcha. Mở douyin.com trên trình duyệt, "
+                    "đăng nhập và xác minh, xuất lại cookies rồi thử lại."
+                ) from exc
+        else:
+            raise DouyinSourceError(
+                "Douyin chặn bằng captcha. Xác minh trên trình duyệt rồi thử lại."
+            ) from None
+
+    dur_s = extra_meta.get("duration_s") or meta.duration_s
+    max_dur = config.MAX_VIDEO_DURATION_S
+    if max_dur > 0 and dur_s is not None and dur_s > max_dur:
+        raise DouyinSourceError(
+            f"Video Douyin dài {dur_s:.1f}s, vượt quá giới hạn cho phép {max_dur:.0f}s "
+            f"(tối đa {int(max_dur // 60)} phút). Vui lòng chọn clip ngắn hơn."
+        )
+
+    vid_stem = meta.video_id if (meta.video_id and meta.video_id != "unknown") else "douyin_video"
+    dest_path = work_dir / f"{vid_stem}.mp4"
+    temp_path = work_dir / f"{vid_stem}.part"
+
+    note("Đang tải trực tiếp file MP4 chất lượng cao từ CDN...")
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Referer": "https://www.douyin.com/",
+    }
+    req = urllib.request.Request(stream_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            with open(temp_path, "wb") as f:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+        if temp_path.stat().st_size == 0:
+            raise DouyinSourceError("File video tải về từ Douyin bị rỗng (0 bytes).")
+        temp_path.replace(dest_path)
+    except Exception as exc:
+        temp_path.unlink(missing_ok=True)
+        if isinstance(exc, DouyinSourceError):
+            raise
+        raise DouyinSourceError(f"Lỗi khi tải stream video Douyin: {exc}") from exc
+
+    validated_path = validate_video_input(dest_path, check_ffmpeg=True)
+
+    updated_meta = DouyinVideoMeta(
+        video_id=meta.video_id if (meta.video_id and meta.video_id != "unknown") else vid_stem,
+        webpage_url=meta.webpage_url or url,
+        title=extra_meta.get("title") or meta.title,
+        duration_s=extra_meta.get("duration_s") or meta.duration_s,
+        uploader_id=extra_meta.get("uploader_id") or meta.uploader_id,
+        thumbnail=extra_meta.get("thumbnail") or meta.thumbnail,
+    )
+    return AcquireResult(local_path=validated_path, meta=updated_meta)
+
+
+class BrowserAcquisitionStrategy(MediaAcquisitionStrategy):
+    """Acquire one Douyin video by driving Chromium."""
+
+    name = "browser"
+
+    def __init__(self, *, timeout_s: float = 60.0, headless: bool | None = None) -> None:
+        self.timeout_s = float(timeout_s)
+        self.headless = headless
+
+    def acquire(
+        self,
+        meta: DouyinVideoMeta,
+        *,
+        work_dir: Path,
+    ) -> AcquireResult:
+        return acquire_video_browser(
+            meta,
+            work_dir=work_dir,
+            timeout_s=self.timeout_s,
+            headless=self.headless,
+        )
+

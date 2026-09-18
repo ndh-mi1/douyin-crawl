@@ -24,6 +24,19 @@ class MediaAcquisitionStrategy(ABC):
 
 
 def get_default_strategy() -> MediaAcquisitionStrategy:
-    from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+    import config
 
-    return YtDlpStrategy()
+    mode = getattr(config, "DOUYIN_ACQUIRE_STRATEGY", "auto").strip().lower()
+    if mode == "browser":
+        from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
+
+        return BrowserAcquisitionStrategy()
+    if mode == "ytdlp":
+        from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+
+        return YtDlpStrategy()
+
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+
+    return SmartAcquisitionStrategy()
+
