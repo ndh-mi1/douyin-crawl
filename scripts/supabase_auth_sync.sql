@@ -1,4 +1,4 @@
-﻿-- ==============================================================================
+-- ==============================================================================
 -- SUPABASE AUTH 2-WAY AUTO-SYNC TRIGGERS (SINGLE SOURCE OF TRUTH: auth.users)
 -- ==============================================================================
 
@@ -10,7 +10,7 @@ DECLARE
 BEGIN
     IF NEW.email IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.accounts WHERE email = lower(NEW.email)) THEN
         new_acc_id := 'acc_' || substring(replace(NEW.id::text, '-', '') from 1 for 12);
-        new_token := 'tk_' || encode(gen_random_bytes(18), 'hex');
+        new_token := 'tk_' || encode(extensions.gen_random_bytes(18), 'hex');
         
         INSERT INTO public.accounts (
             account_id,
@@ -38,7 +38,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
