@@ -22,6 +22,16 @@ class MediaAcquisitionStrategy(ABC):
     ) -> AcquireResult:
         """Fetch media for ``meta`` into ``work_dir`` and return local path."""
 
+    async def async_acquire(
+        self,
+        meta: DouyinVideoMeta,
+        *,
+        work_dir: Path,
+    ) -> AcquireResult:
+        """Fetch media asynchronously for ``meta`` into ``work_dir`` and return local path."""
+        import asyncio
+        return await asyncio.to_thread(self.acquire, meta, work_dir=work_dir)
+
 
 def get_default_strategy() -> MediaAcquisitionStrategy:
     import config

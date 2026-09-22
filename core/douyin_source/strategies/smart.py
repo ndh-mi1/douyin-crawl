@@ -61,3 +61,39 @@ class SmartAcquisitionStrategy(MediaAcquisitionStrategy):
         return YtDlpStrategy(timeout_s=self.timeout_s).acquire(
             meta, work_dir=work_dir
         )
+
+    async def async_acquire(
+        self,
+        meta: DouyinVideoMeta,
+        *,
+        work_dir: Path,
+    ) -> AcquireResult:
+        from core.douyin_source.strategies.browser import (
+            BrowserAcquisitionStrategy,
+            browser_available,
+        )
+        from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+
+        if browser_available():
+            try:
+                return await BrowserAcquisitionStrategy(timeout_s=self.timeout_s).async_acquire(
+                    meta, work_dir=work_dir
+                )
+            except DouyinSourceError as exc:
+                low = str(exc).lower()
+                if "note" in low or "vượt quá giới hạn" in low:
+                    raise
+                logger.warning(
+                    "Browser acquisition failed (%s); trying yt-dlp fallback...",
+                    exc,
+                )
+                try:
+                    return await YtDlpStrategy(timeout_s=self.timeout_s).async_acquire(
+                        meta, work_dir=work_dir
+                    )
+                except DouyinSourceError:
+                    raise exc from None
+
+        return await YtDlpStrategy(timeout_s=self.timeout_s).async_acquire(
+            meta, work_dir=work_dir
+        )

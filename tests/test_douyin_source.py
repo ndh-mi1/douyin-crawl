@@ -325,3 +325,37 @@ def test_ytdlp_acquire_falls_back_to_browser(tmp_path: Path) -> None:
                 assert res.local_path == tmp_path / "789.mp4"
                 mock_b.assert_called_once()
 
+
+def test_async_acquire_smart_and_browser(tmp_path: Path) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+    from core.douyin_source.strategies.browser import (
+        BrowserAcquisitionStrategy,
+        acquire_video_browser,
+        list_channel_videos,
+    )
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+
+    dummy_meta = DouyinVideoMeta(video_id="999", webpage_url="https://www.douyin.com/video/999")
+    dummy_res = AcquireResult(local_path=tmp_path / "999.mp4", meta=dummy_meta)
+
+    async def _run() -> None:
+        # Test SmartAcquisitionStrategy.async_acquire
+        with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
+            with patch.object(BrowserAcquisitionStrategy, "async_acquire", new=AsyncMock(return_value=dummy_res)):
+                strat = SmartAcquisitionStrategy()
+                res = await strat.async_acquire(dummy_meta, work_dir=tmp_path)
+                assert res.local_path == tmp_path / "999.mp4"
+
+        # Test calling sync wrapper acquire_video_browser directly while inside an active asyncio loop
+        with patch("core.douyin_source.strategies.browser.async_acquire_video_browser", new=AsyncMock(return_value=dummy_res)):
+            res_sync = acquire_video_browser(dummy_meta, work_dir=tmp_path)
+            assert res_sync.local_path == tmp_path / "999.mp4"
+
+        # Test calling sync wrapper list_channel_videos directly while inside an active asyncio loop
+        with patch("core.douyin_source.strategies.browser.async_list_channel_videos", new=AsyncMock(return_value=[dummy_meta])):
+            res_list = list_channel_videos("https://www.douyin.com/user/test")
+            assert len(res_list) == 1
+
+    asyncio.run(_run())
+

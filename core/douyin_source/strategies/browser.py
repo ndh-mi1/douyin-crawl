@@ -13,6 +13,8 @@ so the person at the keyboard can clear it themselves, then continue.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import http.cookiejar
 import json
 import logging
@@ -139,13 +141,25 @@ def _dedupe(metas: list[DouyinVideoMeta]) -> list[DouyinVideoMeta]:
 
 def browser_available() -> bool:
     try:
-        import playwright.sync_api  # noqa: F401
+        import playwright.async_api  # noqa: F401
     except ImportError:
         return False
     return True
 
 
-def list_channel_videos(
+def _run_async(coro: Any) -> Any:
+    """Run an async coroutine from either a synchronous context or an active asyncio loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is not None and loop.is_running():
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, coro).result()
+    return asyncio.run(coro)
+
+
+async def async_list_channel_videos(
     url: str,
     *,
     limit: int = 100,
@@ -153,15 +167,15 @@ def list_channel_videos(
     on_progress: Callable[[str], None] | None = None,
 ) -> list[DouyinVideoMeta]:
     """
-    Return up to ``limit`` newest videos of a Douyin channel, newest first.
+    Return up to ``limit`` newest videos of a Douyin channel, newest first (async).
 
     Scrolls the profile page until enough videos are collected or the feed stops
     growing. Raises ``DouyinSourceError`` with an actionable message on captcha,
     missing browser, or an empty result.
     """
     try:
-        from playwright.sync_api import TimeoutError as PwTimeout
-        from playwright.sync_api import sync_playwright
+        from playwright.async_api import TimeoutError as PwTimeout
+        from playwright.async_api import async_playwright
     except ImportError as exc:
         raise DouyinSourceError(_INSTALL_HINT) from exc
 
@@ -176,16 +190,16 @@ def list_channel_videos(
         if on_progress:
             on_progress(msg)
 
-    def run(run_headless: bool) -> list[DouyinVideoMeta]:
+    async def run(run_headless: bool) -> list[DouyinVideoMeta]:
         found: list[DouyinVideoMeta] = []
         profile_dir = Path(config.DOUYIN_BROWSER_PROFILE_DIR)
         profile_dir.mkdir(parents=True, exist_ok=True)
 
-        with sync_playwright() as pw:
+        async with async_playwright() as pw:
             try:
                 # A persistent profile keeps the Douyin session (and any captcha
                 # the user cleared) so later runs are not challenged again.
-                context = pw.chromium.launch_persistent_context(
+                context = await pw.chromium.launch_persistent_context(
                     str(profile_dir),
                     headless=run_headless,
                     user_agent=_USER_AGENT,
@@ -199,20 +213,20 @@ def list_channel_videos(
             browser = context  # persistent context owns the browser lifetime
             if cookies:
                 try:
-                    context.add_cookies(cookies)
+                    await context.add_cookies(cookies)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Bỏ qua cookies không hợp lệ: %s", exc)
 
-            context.add_init_script(
+            await context.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
             )
-            page = context.pages[0] if context.pages else context.new_page()
+            page = context.pages[0] if context.pages else await context.new_page()
 
-            def on_response(response) -> None:
+            async def on_response(response) -> None:
                 if _LIST_API_HINT not in response.url:
                     return
                 try:
-                    payload = response.json()
+                    payload = await response.json()
                 except Exception:  # noqa: BLE001 - non-JSON or aborted body
                     return
                 if isinstance(payload, dict):
@@ -221,32 +235,32 @@ def list_channel_videos(
             page.on("response", on_response)
 
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=45_000)
             except PwTimeout as exc:
-                browser.close()
+                await browser.close()
                 raise DouyinSourceError("Douyin không phản hồi (quá 45 giây).") from exc
 
-            def looks_like_captcha() -> bool:
-                title = (page.title() or "").lower()
+            async def looks_like_captcha() -> bool:
+                title = ((await page.title()) or "").lower()
                 page_url = (page.url or "").lower()
                 return any(h in title or h in page_url for h in _CAPTCHA_HINTS)
 
-            if looks_like_captcha() and not run_headless:
+            if (await looks_like_captcha()) and not run_headless:
                 note("Douyin hỏi xác minh — làm theo cửa sổ vừa mở, tôi sẽ đợi.")
                 wait_until = time.monotonic() + float(config.DOUYIN_BROWSER_LOGIN_WAIT_S)
                 while time.monotonic() < wait_until:
-                    page.wait_for_timeout(2000)
-                    if found or not looks_like_captcha():
+                    await page.wait_for_timeout(2000)
+                    if found or not (await looks_like_captcha()):
                         note("Đã qua xác minh, tiếp tục đọc danh sách.")
                         break
 
             deadline = time.monotonic() + float(config.DOUYIN_BROWSER_TIMEOUT_S)
             stalled = 0
             while len(_dedupe(found)) < limit and time.monotonic() < deadline:
-                page.wait_for_timeout(1200)
+                await page.wait_for_timeout(1200)
                 before = len(_dedupe(found))
-                page.mouse.wheel(0, 4000)
-                page.wait_for_timeout(1200)
+                await page.mouse.wheel(0, 4000)
+                await page.wait_for_timeout(1200)
                 after = len(_dedupe(found))
                 if after == before:
                     stalled += 1
@@ -256,20 +270,20 @@ def list_channel_videos(
                     stalled = 0
                     note(f"đã thấy {after} video…")
 
-            hit_captcha = looks_like_captcha()
-            browser.close()
+            hit_captcha = await looks_like_captcha()
+            await browser.close()
 
             if hit_captcha and not found:
                 raise _CaptchaBlocked()
             return _dedupe(found)
 
     try:
-        collected = run(headless)
+        collected = await run(headless)
     except _CaptchaBlocked:
         if headless:
             note("Douyin hỏi captcha — mở cửa sổ trình duyệt để bạn xác minh.")
             try:
-                collected = run(False)
+                collected = await run(False)
             except _CaptchaBlocked as exc:
                 raise DouyinSourceError(
                     "Douyin chặn bằng captcha. Mở douyin.com trên trình duyệt, "
@@ -288,6 +302,27 @@ def list_channel_videos(
     return collected[:limit]
 
 
+def list_channel_videos(
+    url: str,
+    *,
+    limit: int = 100,
+    headless: bool | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> list[DouyinVideoMeta]:
+    """
+    Return up to ``limit`` newest videos of a Douyin channel, newest first.
+    Synchronous wrapper around ``async_list_channel_videos``.
+    """
+    return _run_async(
+        async_list_channel_videos(
+            url,
+            limit=limit,
+            headless=headless,
+            on_progress=on_progress,
+        )
+    )
+
+
 class _CaptchaBlocked(Exception):
     """Internal signal: retry with a visible window so the user can verify."""
 
@@ -304,7 +339,38 @@ def dump_debug(metas: list[DouyinVideoMeta], path: Path) -> None:
     )
 
 
-def acquire_video_browser(
+def _download_stream_file(
+    stream_url: str,
+    dest_path: Path,
+    temp_path: Path,
+    timeout_s: float,
+    note: Callable[[str], None],
+) -> None:
+    note("Đang tải trực tiếp file MP4 chất lượng cao từ CDN...")
+    headers = {
+        "User-Agent": _USER_AGENT,
+        "Referer": "https://www.douyin.com/",
+    }
+    req = urllib.request.Request(stream_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            with open(temp_path, "wb") as f:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+        if temp_path.stat().st_size == 0:
+            raise DouyinSourceError("File video tải về từ Douyin bị rỗng (0 bytes).")
+        temp_path.replace(dest_path)
+    except Exception as exc:
+        temp_path.unlink(missing_ok=True)
+        if isinstance(exc, DouyinSourceError):
+            raise
+        raise DouyinSourceError(f"Lỗi khi tải stream video Douyin: {exc}") from exc
+
+
+async def async_acquire_video_browser(
     meta: DouyinVideoMeta,
     *,
     work_dir: Path,
@@ -312,10 +378,10 @@ def acquire_video_browser(
     headless: bool | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> AcquireResult:
-    """Acquire one Douyin video by driving Chromium to bypass a_bogus / 403 anti-bot."""
+    """Acquire one Douyin video by driving Chromium to bypass a_bogus / 403 anti-bot (async)."""
     try:
-        from playwright.sync_api import TimeoutError as PwTimeout
-        from playwright.sync_api import sync_playwright
+        from playwright.async_api import TimeoutError as PwTimeout
+        from playwright.async_api import async_playwright
     except ImportError as exc:
         raise DouyinSourceError(_INSTALL_HINT) from exc
 
@@ -393,16 +459,16 @@ def acquire_video_browser(
 
         return None, extracted_info
 
-    def run_session(run_headless: bool) -> tuple[str, dict[str, Any]]:
+    async def run_session(run_headless: bool) -> tuple[str, dict[str, Any]]:
         profile_dir = Path(config.DOUYIN_BROWSER_PROFILE_DIR)
         profile_dir.mkdir(parents=True, exist_ok=True)
 
         found_stream_url: str | None = None
         found_meta: dict[str, Any] = {}
 
-        with sync_playwright() as pw:
+        async with async_playwright() as pw:
             try:
-                context = pw.chromium.launch_persistent_context(
+                context = await pw.chromium.launch_persistent_context(
                     str(profile_dir),
                     headless=run_headless,
                     user_agent=_USER_AGENT,
@@ -415,21 +481,21 @@ def acquire_video_browser(
 
             if cookies:
                 try:
-                    context.add_cookies(cookies)
+                    await context.add_cookies(cookies)
                 except Exception as exc:
                     logger.warning("Bỏ qua cookies không hợp lệ: %s", exc)
 
-            context.add_init_script(
+            await context.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
             )
-            page = context.pages[0] if context.pages else context.new_page()
+            page = context.pages[0] if context.pages else await context.new_page()
 
-            def on_response(response) -> None:
+            async def on_response(response) -> None:
                 nonlocal found_stream_url, found_meta
                 r_url = response.url
                 if "aweme/detail" in r_url or "web/aweme/detail" in r_url:
                     try:
-                        payload = response.json()
+                        payload = await response.json()
                     except Exception:
                         return
                     if isinstance(payload, dict):
@@ -443,22 +509,22 @@ def acquire_video_browser(
             page.on("response", on_response)
 
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
             except PwTimeout as exc:
-                context.close()
+                await context.close()
                 raise DouyinSourceError("Douyin không phản hồi (quá 30 giây).") from exc
 
-            def looks_like_captcha() -> bool:
-                title = (page.title() or "").lower()
+            async def looks_like_captcha() -> bool:
+                title = ((await page.title()) or "").lower()
                 page_url = (page.url or "").lower()
                 return any(h in title or h in page_url for h in ("验证码", "captcha"))
 
-            if looks_like_captcha() and not run_headless:
+            if (await looks_like_captcha()) and not run_headless:
                 note("Douyin hỏi xác minh — làm theo cửa sổ vừa mở, tôi sẽ đợi.")
                 wait_until = time.monotonic() + float(config.DOUYIN_BROWSER_LOGIN_WAIT_S)
                 while time.monotonic() < wait_until:
-                    page.wait_for_timeout(2000)
-                    if found_stream_url or not looks_like_captcha():
+                    await page.wait_for_timeout(2000)
+                    if found_stream_url or not (await looks_like_captcha()):
                         note("Đã qua xác minh, tiếp tục tải video.")
                         break
 
@@ -467,7 +533,7 @@ def acquire_video_browser(
                 if found_stream_url:
                     break
                 try:
-                    v_info = page.evaluate('''() => {
+                    v_info = await page.evaluate('''() => {
                         const videos = Array.from(document.querySelectorAll('video'));
                         return videos.map(v => ({
                             src: v.src || (v.querySelector('source') ? v.querySelector('source').src : ''),
@@ -487,10 +553,10 @@ def acquire_video_browser(
                     pass
                 if found_stream_url:
                     break
-                page.wait_for_timeout(500)
+                await page.wait_for_timeout(500)
 
-            hit_captcha = looks_like_captcha()
-            context.close()
+            hit_captcha = await looks_like_captcha()
+            await context.close()
 
             if hit_captcha and not found_stream_url:
                 raise _CaptchaBlocked()
@@ -504,12 +570,12 @@ def acquire_video_browser(
             return found_stream_url, found_meta
 
     try:
-        stream_url, extra_meta = run_session(headless)
+        stream_url, extra_meta = await run_session(headless)
     except _CaptchaBlocked:
         if headless:
             note("Douyin hỏi captcha — mở cửa sổ trình duyệt để bạn xác minh.")
             try:
-                stream_url, extra_meta = run_session(False)
+                stream_url, extra_meta = await run_session(False)
             except _CaptchaBlocked as exc:
                 raise DouyinSourceError(
                     "Douyin chặn bằng captcha. Mở douyin.com trên trình duyệt, "
@@ -532,28 +598,9 @@ def acquire_video_browser(
     dest_path = work_dir / f"{vid_stem}.mp4"
     temp_path = work_dir / f"{vid_stem}.part"
 
-    note("Đang tải trực tiếp file MP4 chất lượng cao từ CDN...")
-    headers = {
-        "User-Agent": _USER_AGENT,
-        "Referer": "https://www.douyin.com/",
-    }
-    req = urllib.request.Request(stream_url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            with open(temp_path, "wb") as f:
-                while True:
-                    chunk = resp.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-        if temp_path.stat().st_size == 0:
-            raise DouyinSourceError("File video tải về từ Douyin bị rỗng (0 bytes).")
-        temp_path.replace(dest_path)
-    except Exception as exc:
-        temp_path.unlink(missing_ok=True)
-        if isinstance(exc, DouyinSourceError):
-            raise
-        raise DouyinSourceError(f"Lỗi khi tải stream video Douyin: {exc}") from exc
+    await asyncio.to_thread(
+        _download_stream_file, stream_url, dest_path, temp_path, timeout_s, note
+    )
 
     validated_path = validate_video_input(dest_path, check_ffmpeg=True)
 
@@ -566,6 +613,26 @@ def acquire_video_browser(
         thumbnail=extra_meta.get("thumbnail") or meta.thumbnail,
     )
     return AcquireResult(local_path=validated_path, meta=updated_meta)
+
+
+def acquire_video_browser(
+    meta: DouyinVideoMeta,
+    *,
+    work_dir: Path,
+    timeout_s: float = 60.0,
+    headless: bool | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> AcquireResult:
+    """Acquire one Douyin video by driving Chromium to bypass a_bogus / 403 anti-bot (sync wrapper)."""
+    return _run_async(
+        async_acquire_video_browser(
+            meta,
+            work_dir=work_dir,
+            timeout_s=timeout_s,
+            headless=headless,
+            on_progress=on_progress,
+        )
+    )
 
 
 class BrowserAcquisitionStrategy(MediaAcquisitionStrategy):
@@ -584,6 +651,19 @@ class BrowserAcquisitionStrategy(MediaAcquisitionStrategy):
         work_dir: Path,
     ) -> AcquireResult:
         return acquire_video_browser(
+            meta,
+            work_dir=work_dir,
+            timeout_s=self.timeout_s,
+            headless=self.headless,
+        )
+
+    async def async_acquire(
+        self,
+        meta: DouyinVideoMeta,
+        *,
+        work_dir: Path,
+    ) -> AcquireResult:
+        return await async_acquire_video_browser(
             meta,
             work_dir=work_dir,
             timeout_s=self.timeout_s,

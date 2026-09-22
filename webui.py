@@ -1,5 +1,6 @@
 """Local web UI (Phase 10) — FastAPI on 127.0.0.1 only."""
 
+import asyncio
 import logging
 import os
 import re
@@ -972,7 +973,8 @@ def create_app():
         last_error_msg = ""
         for target_url in raw_urls:
             try:
-                acquired = ingest_douyin_url(
+                acquired = await asyncio.to_thread(
+                    ingest_douyin_url,
                     target_url,
                     limit=lim,
                     force=force_flag,
