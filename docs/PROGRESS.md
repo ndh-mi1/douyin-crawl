@@ -15,6 +15,24 @@ Entry format:
 - Next step:
 ```
 
+## 2026-09-22 (Chuyển Đổi Chiến Lược Playwright Sang Async API — Khắc Phục Lỗi Sync API Inside Asyncio Loop)
+
+- Phase: 19.4 (Playwright Async Architecture & Event Loop Decoupling)
+- What changed:
+  - **Nguyên nhân**: Khi endpoint `POST /api/douyin/ingest` trong `webui.py` (hàm `async def`) gọi `ingest_douyin_url()`, luồng điều khiển chạy trực tiếp trên asyncio event loop của FastAPI/Uvicorn. Chiến lược Browser trước đó sử dụng `playwright.sync_api` (`sync_playwright()`), dẫn đến lỗi xung đột: `playwright._impl._errors.Error: It looks like you are using Playwright Sync API inside the asyncio loop. Please use the Async API instead.`
+  - **Giải pháp**:
+    - Chuyển đổi toàn diện `core/douyin_source/strategies/browser.py` sang `playwright.async_api` (`async_playwright()`).
+    - Cung cấp triển khai async thuần túy `async_acquire_video_browser` và `async_list_channel_videos`.
+    - Bổ sung helper `_run_async(coro)` linh hoạt: phát hiện ngữ cảnh gọi (sync CLI vs đang trong event loop) để tự động điều phối coroutine vào dedicated thread pool nếu loop đang chạy, đảm bảo các hàm đồng bộ `acquire_video_browser` và `list_channel_videos` hoạt động trơn tru 100% trong mọi tình huống.
+    - Cập nhật `MediaAcquisitionStrategy` và `SmartAcquisitionStrategy` hỗ trợ phương thức `async_acquire(...)`.
+    - Trong `webui.py` (`POST /api/douyin/ingest`), bọc `ingest_douyin_url` trong `await asyncio.to_thread(...)` giúp giải phóng hoàn toàn event loop của server trong suốt quá trình duyệt trang và tải file video.
+    - Bổ sung unit test `test_async_acquire_smart_and_browser` trong `tests/test_douyin_source.py` kiểm chứng gọi cả sync và async từ bên trong active event loop.
+- Files changed: `core/douyin_source/strategies/base.py`, `core/douyin_source/strategies/browser.py`, `core/douyin_source/strategies/smart.py`, `webui.py`, `tests/test_douyin_source.py`, `docs/PROGRESS.md`.
+- Tests run: `pytest tests/test_douyin_source.py` (22 passed), `pytest tests/test_webui.py` (27 passed), `pytest tests/test_duration_gate.py` (6 passed). Toàn bộ pass 100%.
+- Result: Lỗi Playwright Sync API inside asyncio loop được giải quyết triệt để.
+
+---
+
 ## 2026-09-19 (Khắc Phục Triệt Để Lỗi Douyin 403 Forbidden / "Fresh cookies are needed" Qua Browser Acquisition Strategy)
 
 - Phase: 19.3 (Douyin Media Ingestion Anti-Bot Bypass: Native Playwright Stream Interception & Smart Fallback)
