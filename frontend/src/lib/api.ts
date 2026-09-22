@@ -6,6 +6,13 @@ export const getApiBase = () => {
   }
   if (typeof window === "undefined") return "http://127.0.0.1:8765";
   if (window.location.port === "3000") return "http://127.0.0.1:8765";
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname.includes("vercel.app") ||
+      window.location.hostname.includes("douyintrans.com"))
+  ) {
+    return "https://douyintrans-backend.onrender.com";
+  }
   return "";
 };
 
