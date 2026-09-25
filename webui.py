@@ -1882,7 +1882,7 @@ def create_app():
             else:
                 logger.warning(
                     "Chưa có Douyin cookies — cloud ingest dễ thất bại. "
-                    "Set DOUYIN_COOKIES_B64 hoặc DOUYIN_COOKIES_CONTENT trên Render."
+                    "Set DOUYIN_COOKIES_GZ_B64 (hoặc B64 / CONTENT) trên Render."
                 )
         except Exception as exc:
             logger.warning("Không bootstrap được Douyin cookies: %s", exc)

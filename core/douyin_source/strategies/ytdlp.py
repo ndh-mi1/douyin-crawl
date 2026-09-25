@@ -56,6 +56,27 @@ def resolve_cookies_file() -> Path | None:
     return None
 
 
+def cookies_env_present() -> str:
+    """Which cookie secret is set (name only — never the value)."""
+    if (os.getenv("DOUYIN_COOKIES_CONTENT") or "").strip():
+        return "content"
+    if (os.getenv("DOUYIN_COOKIES_GZ_B64") or "").strip():
+        return "gz_b64"
+    if (os.getenv("DOUYIN_COOKIES_B64") or "").strip():
+        return "b64"
+    for i in range(1, 21):
+        if (os.getenv(f"DOUYIN_COOKIES_B64_{i}") or os.getenv(f"DOUYIN_COOKIES_B64_PART{i}") or "").strip():
+            return "b64_parts"
+    if (config.DOUYIN_COOKIES_FILE or os.getenv("DOUYIN_COOKIES_FILE") or "").strip():
+        return "file_path"
+    return "none"
+
+
+def _clean_b64(value: str) -> str:
+    text = (value or "").strip().strip('"').strip("'")
+    return "".join(text.split())  # drop whitespace / newlines / CR
+
+
 def bootstrap_cookies_from_env() -> Path | None:
     """
     Materialize Netscape cookies on disk from Render/Vercel-style secrets.
@@ -75,7 +96,7 @@ def bootstrap_cookies_from_env() -> Path | None:
 
     raw = (os.getenv("DOUYIN_COOKIES_CONTENT") or "").strip()
     if not raw:
-        gz_b64 = (os.getenv("DOUYIN_COOKIES_GZ_B64") or "").strip().replace("\n", "").replace(" ", "")
+        gz_b64 = _clean_b64(os.getenv("DOUYIN_COOKIES_GZ_B64") or "")
         if gz_b64:
             try:
                 raw = gzip.decompress(base64.b64decode(gz_b64)).decode("utf-8", errors="strict")
@@ -85,15 +106,15 @@ def bootstrap_cookies_from_env() -> Path | None:
                 ) from exc
 
     if not raw:
-        b64 = (os.getenv("DOUYIN_COOKIES_B64") or "").strip().replace("\n", "").replace(" ", "")
+        b64 = _clean_b64(os.getenv("DOUYIN_COOKIES_B64") or "")
         if not b64:
             chunks: list[str] = []
             for i in range(1, 21):
-                part = (
+                part = _clean_b64(
                     os.getenv(f"DOUYIN_COOKIES_B64_{i}")
                     or os.getenv(f"DOUYIN_COOKIES_B64_PART{i}")
                     or ""
-                ).strip().replace("\n", "").replace(" ", "")
+                )
                 if part:
                     chunks.append(part)
             if chunks:
@@ -128,6 +149,17 @@ def bootstrap_cookies_from_env() -> Path | None:
     dest.write_text(raw if raw.endswith("\n") else raw + "\n", encoding="utf-8")
     logger.info("Bootstrapped Douyin cookies → %s (%d bytes)", dest, dest.stat().st_size)
     return dest.resolve()
+
+
+def ensure_cookies_file() -> Path | None:
+    """Bootstrap from env if needed, then return the cookies path (if any)."""
+    try:
+        boot = bootstrap_cookies_from_env()
+        if boot is not None:
+            return boot
+    except DouyinSourceError:
+        raise
+    return resolve_cookies_file()
 
 
 def _cookies_args() -> list[str]:
