@@ -510,12 +510,7 @@ function DichLeContent() {
           <div className="text-right font-mono">
             <div className="text-[9px] uppercase tracking-widest text-muted">SỐ DƯ KHẢ DỤNG</div>
             <div className="text-xs font-bold text-lime flex items-center gap-1.5 justify-end">
-              <span>{currentCredits} CREDIT</span>
-              {freeRemaining > 0 && (
-                <span className="text-muted font-normal text-[10px]">
-                  (+{freeRemaining} Free)
-                </span>
-              )}
+              <span>{totalAvailable} CREDIT</span>
             </div>
           </div>
           <button

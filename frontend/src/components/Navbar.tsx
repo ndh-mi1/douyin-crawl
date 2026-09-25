@@ -155,18 +155,14 @@ export default function Navbar() {
                 <div className="flex items-center gap-2 bg-evergreen-dark border border-line px-3 py-1.5 rounded-full text-xs font-mono">
                   <span
                     className={`inline-block h-2 w-2 rounded-full ${
-                      (account.credits + account.free_remaining) > 0
+                      ((account.credits || 0) + (account.free_remaining || 0)) > 0
                         ? "bg-lime shadow-[0_0_6px_#C5F26E]"
                         : "bg-amber-400 animate-pulse shadow-[0_0_6px_#FBBF24]"
                     }`}
                   />
                   <span className="font-bold text-cream">
-                    {account.credits} <span className="text-[10px] text-lime uppercase font-semibold">CREDIT</span>
-                    {account.free_remaining > 0 && (
-                      <span className="text-[10px] text-muted ml-1 font-normal">
-                        (+{account.free_remaining} Free)
-                      </span>
-                    )}
+                    {(account.credits || 0) + (account.free_remaining || 0)}{" "}
+                    <span className="text-[10px] text-lime uppercase font-semibold">CREDIT</span>
                   </span>
                 </div>
 
