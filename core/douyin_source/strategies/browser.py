@@ -40,11 +40,55 @@ _USER_AGENT = (
 )
 _LIST_API_HINT = "/aweme/post/"
 _CAPTCHA_HINTS = ("验证码", "captcha", "verify")
+# Direct CDN / playable media URLs Douyin players request after a_bogus signing.
+_CDN_URL_HINTS = (
+    "douyinvod",
+    "douyin.com/aweme",
+    "bytecdn",
+    "byteimg.com",
+    "tiktokcdn",
+    "/video/tos/",
+    "mime_type=video",
+    "playwm",
+    "play/",
+)
 
 _INSTALL_HINT = (
     "Cần trình duyệt Playwright để đọc danh sách kênh Douyin.\n"
     "  Chạy một lần:  pip install playwright  &&  python -m playwright install chromium"
 )
+
+
+def _looks_like_media_url(url: str) -> bool:
+    low = (url or "").lower()
+    if not low.startswith("http"):
+        return False
+    if any(x in low for x in (".jpg", ".jpeg", ".png", ".webp", ".gif", "image")):
+        return False
+    if "mime_type=video" in low or ".mp4" in low or "media_type=4" in low:
+        return True
+    if any(h in low for h in _CDN_URL_HINTS) and (
+        "video" in low or "play" in low or "/tos/" in low or "aweme" in low
+    ):
+        return True
+    return False
+
+
+def _chromium_binary_present(root: Path) -> bool:
+    """True when a Playwright Chromium / headless-shell binary exists under ``root``."""
+    if not root.is_dir():
+        return False
+    patterns = (
+        "chromium_headless_shell-*/**/chrome-headless-shell*",
+        "chromium-*/**/chrome*",
+        "chromium-*/**/headless_shell*",
+    )
+    for pattern in patterns:
+        for path in root.glob(pattern):
+            name = path.name.lower()
+            if path.is_file() and "chrome" in name and not name.endswith(".pak"):
+                return True
+    return False
 
 
 def _sanitize_playwright_browsers_path() -> None:
@@ -57,17 +101,13 @@ def _sanitize_playwright_browsers_path() -> None:
     if not root:
         return
     base = Path(root)
-    if not base.is_dir():
-        os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+    if _chromium_binary_present(base):
         return
-    has_shell = any(p.is_file() for p in base.glob("chromium_headless_shell-*/**/chrome-headless-shell*"))
-    has_chrome = any(p.is_file() for p in base.glob("chromium-*/**/chrome*"))
-    if not has_shell and not has_chrome:
-        logger.warning(
-            "Bỏ PLAYWRIGHT_BROWSERS_PATH=%s — không thấy Chromium đã cài.",
-            root,
-        )
-        os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+    logger.warning(
+        "Bỏ PLAYWRIGHT_BROWSERS_PATH=%s — không thấy Chromium đã cài.",
+        root,
+    )
+    os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
 
 
 _sanitize_playwright_browsers_path()
@@ -141,6 +181,13 @@ def _dedupe(metas: list[DouyinVideoMeta]) -> list[DouyinVideoMeta]:
 
 
 def browser_available() -> bool:
+    """
+    True only when the Playwright package *and* a Chromium binary are present.
+
+    Returning True when only the Python package is installed made SmartAcquire
+    prefer Browser on Linux/Docker, then fail with «Executable doesn't exist»
+    instead of falling through to yt-dlp.
+    """
     try:
         import playwright.async_api  # noqa: F401
     except ImportError:
@@ -149,17 +196,23 @@ def browser_available() -> bool:
     candidate_dirs: list[Path] = []
     if custom_root:
         candidate_dirs.append(Path(custom_root))
-    candidate_dirs.extend([
-        Path("/ms-playwright"),
-        Path.home() / ".cache" / "ms-playwright",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright",
-        Path.home() / "AppData" / "Local" / "ms-playwright",
-    ])
-    for d in candidate_dirs:
-        if d.is_dir():
-            if any(p.is_file() for p in d.glob("chromium*/**/chrome*")):
-                return True
-    return True
+    candidate_dirs.extend(
+        [
+            Path("/ms-playwright"),
+            Path.home() / ".cache" / "ms-playwright",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright",
+            Path.home() / "AppData" / "Local" / "ms-playwright",
+        ]
+    )
+    seen: set[str] = set()
+    for directory in candidate_dirs:
+        key = str(directory)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _chromium_binary_present(directory):
+            return True
+    return False
 
 
 def _run_async(coro: Any) -> Any:
@@ -392,6 +445,33 @@ def _download_stream_file(
         raise DouyinSourceError(f"Lỗi khi tải stream video Douyin: {exc}") from exc
 
 
+def _find_aweme_detail(node: Any) -> dict[str, Any] | None:
+    """Walk nested JSON for an aweme object that contains a playable video."""
+    if isinstance(node, dict):
+        video = node.get("video")
+        if isinstance(video, dict) and (
+            video.get("play_addr") or video.get("bit_rate") or video.get("download_addr")
+        ):
+            if node.get("aweme_id") or node.get("desc") is not None:
+                return node
+        for key in ("aweme_detail", "awemeDetail", "itemStruct", "aweme"):
+            child = node.get(key)
+            if isinstance(child, dict):
+                hit = _find_aweme_detail(child)
+                if hit is not None:
+                    return hit
+        for value in node.values():
+            hit = _find_aweme_detail(value)
+            if hit is not None:
+                return hit
+    elif isinstance(node, list):
+        for item in node:
+            hit = _find_aweme_detail(item)
+            if hit is not None:
+                return hit
+    return None
+
+
 async def async_acquire_video_browser(
     meta: DouyinVideoMeta,
     *,
@@ -419,14 +499,18 @@ async def async_acquire_video_browser(
     if headless is None:
         headless = bool(config.DOUYIN_BROWSER_HEADLESS)
 
-    # For single video acquisition, public web player does not need cookies.
-    # Only load cookies if explicitly configured via DOUYIN_COOKIES_FILE env var to avoid stale token blocks.
-    cookies = _load_cookies() if config.DOUYIN_COOKIES_FILE else []
-
     def note(msg: str) -> None:
         logger.info("douyin browser acquire: %s", msg)
         if on_progress:
             on_progress(msg)
+
+    # Cloud / datacenter IPs almost always need cookies; local residential IP
+    # sometimes works without. Prefer any cookies file we already use for yt-dlp.
+    cookies = _load_cookies() if resolve_cookies_file() is not None else []
+    if cookies:
+        note(f"Dùng {len(cookies)} cookies Douyin cho phiên trình duyệt.")
+    else:
+        note("Không có cookies Douyin — trang public; cloud dễ bị chặn/captcha.")
 
     def extract_play_url_and_meta(detail: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
         extracted_info: dict[str, Any] = {}
@@ -521,18 +605,53 @@ async def async_acquire_video_browser(
             async def on_response(response) -> None:
                 nonlocal found_stream_url, found_meta
                 r_url = response.url
-                if "aweme/detail" in r_url or "web/aweme/detail" in r_url:
+                # Prefer direct CDN / player media URLs (works even when detail JSON is empty).
+                if not found_stream_url and _looks_like_media_url(r_url):
                     try:
-                        payload = await response.json()
+                        ctype = (response.headers.get("content-type") or "").lower()
                     except Exception:
+                        ctype = ""
+                    if (
+                        "video" in ctype
+                        or "mpegurl" in ctype
+                        or "octet-stream" in ctype
+                        or "mime_type=video" in r_url.lower()
+                        or ".mp4" in r_url.lower()
+                    ):
+                        found_stream_url = r_url
                         return
-                    if isinstance(payload, dict):
-                        detail = payload.get("aweme_detail")
-                        if isinstance(detail, dict):
-                            s_url, s_meta = extract_play_url_and_meta(detail)
-                            if s_url and not found_stream_url:
-                                found_stream_url = s_url
-                                found_meta.update(s_meta)
+
+                # Douyin rotates detail API paths; catch common variants.
+                if not any(
+                    hint in r_url
+                    for hint in (
+                        "aweme/detail",
+                        "web/aweme/detail",
+                        "aweme/v1/web/aweme/detail",
+                        "/item/detail",
+                        "multi/aweme/detail",
+                    )
+                ):
+                    return
+                try:
+                    payload = await response.json()
+                except Exception:
+                    return
+                if not isinstance(payload, dict):
+                    return
+                detail = payload.get("aweme_detail")
+                if not isinstance(detail, dict):
+                    # Some endpoints wrap a list.
+                    aweme_list = payload.get("aweme_list") or payload.get("aweme_details")
+                    if isinstance(aweme_list, list) and aweme_list and isinstance(aweme_list[0], dict):
+                        detail = aweme_list[0]
+                    if not isinstance(detail, dict):
+                        detail = _find_aweme_detail(payload)
+                if isinstance(detail, dict):
+                    s_url, s_meta = extract_play_url_and_meta(detail)
+                    if s_url and not found_stream_url:
+                        found_stream_url = s_url
+                        found_meta.update(s_meta)
 
             page.on("response", on_response)
 
@@ -545,7 +664,13 @@ async def async_acquire_video_browser(
             async def looks_like_captcha() -> bool:
                 title = ((await page.title()) or "").lower()
                 page_url = (page.url or "").lower()
-                return any(h in title or h in page_url for h in ("验证码", "captcha"))
+                body_snip = ""
+                try:
+                    body_snip = ((await page.inner_text("body")) or "")[:800].lower()
+                except Exception:
+                    pass
+                hay = f"{title} {page_url} {body_snip}"
+                return any(h in hay for h in _CAPTCHA_HINTS)
 
             if (await looks_like_captcha()) and not run_headless:
                 note("Douyin hỏi xác minh — làm theo cửa sổ vừa mở, tôi sẽ đợi.")
@@ -556,8 +681,53 @@ async def async_acquire_video_browser(
                         note("Đã qua xác minh, tiếp tục tải video.")
                         break
 
+            async def try_extract_from_page_state() -> None:
+                nonlocal found_stream_url, found_meta
+                if found_stream_url:
+                    return
+                try:
+                    blob = await page.evaluate(
+                        """() => {
+                          const out = [];
+                          const push = (x) => { if (x) out.push(String(x)); };
+                          document.querySelectorAll('script#RENDER_DATA, script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE').forEach(s => push(s.textContent));
+                          if (window.__INIT_PROPS__) push(JSON.stringify(window.__INIT_PROPS__));
+                          if (window._ROUTER_DATA) push(JSON.stringify(window._ROUTER_DATA));
+                          return out;
+                        }"""
+                    )
+                except Exception:
+                    return
+                if not isinstance(blob, list):
+                    return
+                for raw in blob:
+                    text = str(raw or "")
+                    if not text:
+                        continue
+                    # RENDER_DATA is often URL-encoded JSON.
+                    try:
+                        from urllib.parse import unquote
+
+                        decoded = unquote(text)
+                    except Exception:
+                        decoded = text
+                    try:
+                        data = json.loads(decoded)
+                    except json.JSONDecodeError:
+                        continue
+                    detail = _find_aweme_detail(data)
+                    if isinstance(detail, dict):
+                        s_url, s_meta = extract_play_url_and_meta(detail)
+                        if s_url:
+                            found_stream_url = s_url
+                            found_meta.update(s_meta)
+                            return
+
             deadline = time.monotonic() + min(timeout_s, 25.0)
             while time.monotonic() < deadline:
+                if found_stream_url:
+                    break
+                await try_extract_from_page_state()
                 if found_stream_url:
                     break
                 try:
@@ -565,18 +735,23 @@ async def async_acquire_video_browser(
                         const videos = Array.from(document.querySelectorAll('video'));
                         return videos.map(v => ({
                             src: v.src || (v.querySelector('source') ? v.querySelector('source').src : ''),
+                            currentSrc: v.currentSrc || '',
                             duration: v.duration
                         }));
                     }''')
                     if isinstance(v_info, list):
                         for v in v_info:
-                            if isinstance(v, dict) and v.get("duration") and v["duration"] > 3:
-                                src = v.get("src")
-                                if src and src.startswith("http"):
-                                    found_stream_url = src
-                                    if "duration_s" not in found_meta:
-                                        found_meta["duration_s"] = float(v["duration"])
-                                    break
+                            if not isinstance(v, dict):
+                                continue
+                            src = str(v.get("src") or v.get("currentSrc") or "")
+                            dur = v.get("duration")
+                            if src.startswith("http") and (
+                                (isinstance(dur, (int, float)) and dur > 3) or "mime_type" in src or ".mp4" in src
+                            ):
+                                found_stream_url = src
+                                if "duration_s" not in found_meta and isinstance(dur, (int, float)):
+                                    found_meta["duration_s"] = float(dur)
+                                break
                 except Exception:
                     pass
                 if found_stream_url:
@@ -590,9 +765,19 @@ async def async_acquire_video_browser(
                 raise _CaptchaBlocked()
 
             if not found_stream_url:
+                if not cookies:
+                    cookie_hint = (
+                        " Server cloud (Render) cần cookies Douyin còn hạn: set secret "
+                        "DOUYIN_COOKIES_B64 hoặc DOUYIN_COOKIES_CONTENT, hoặc mount "
+                        "temp/douyin_cookies.txt. Xuất bằng scripts/export_douyin_cookies.ps1."
+                    )
+                else:
+                    cookie_hint = (
+                        " Cookies đã nạp nhưng Douyin vẫn không trả luồng "
+                        "(IP datacenter/captcha). Xuất lại cookies mới trên máy nhà rồi cập nhật secret."
+                    )
                 raise DouyinSourceError(
-                    f"Không tìm thấy luồng video từ link Douyin {url}. "
-                    "Vui lòng kiểm tra lại link video hợp lệ."
+                    f"Không tìm thấy luồng video từ link Douyin {url}.{cookie_hint}"
                 )
 
             return found_stream_url, found_meta

@@ -11,6 +11,14 @@ Format for new entries:
 
 ---
 
+## 2026-09-25 — Cloud Douyin cookies via env secret + browser-first acquire
+
+- **Decision:** On Render/cloud, materialize Douyin Netscape cookies from `DOUYIN_COOKIES_B64` or `DOUYIN_COOKIES_CONTENT` at webui startup into `temp/douyin_cookies.txt`. Smart acquire prefers **browser → yt-dlp**. Browser also intercepts CDN media URLs, not only `aweme/detail` JSON.
+- **Reason:** Git deploy has no `temp/` cookies; yt-dlp Douyin extractor still 403s with cookies (needs `a_bogus`). Local residential + cookies works via Chromium; datacenter without cookies returns empty page → «Không tìm thấy luồng video».
+- **Consequence:** Operator must set/refresh the Render secret when cookies expire. `.dockerignore` keeps `temp/` out of images. Never commit cookies.
+
+---
+
 ## 2026-09-13 — Chuẩn Hóa & Đồng Bộ Hệ Thống Card UI (Loại Bỏ Lệch Tông Giấy Kem, Thêm Bento Tile)
 
 - **Decision:**

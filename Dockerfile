@@ -21,8 +21,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install Playwright Chromium and required browser system dependencies
+# Install Playwright Chromium (+ headless shell) and system deps.
+# Verify a binary exists so a broken layer cannot ship and then fail at runtime
+# with «Executable doesn't exist at /root/.cache/ms-playwright/...».
 RUN python -m playwright install --with-deps chromium \
+    && python -c "from pathlib import Path; root=Path('/ms-playwright'); hits=list(root.glob('chromium*/**/chrome*'))+list(root.glob('chromium_headless_shell*/**/chrome-headless-shell*')); assert any(p.is_file() for p in hits), f'Playwright Chromium missing under {root}: {[str(p) for p in root.rglob(\"*\") if p.is_file()][:20]}'" \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy application files

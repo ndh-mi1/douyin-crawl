@@ -15,6 +15,38 @@ Entry format:
 - Next step:
 ```
 
+## 2026-09-25 (Cloud «Không tìm thấy luồng video» — cookies secret + CDN intercept)
+
+- Phase: 19.5 (Cloud Douyin ingest)
+- What changed:
+  - **Repro local:** link `v.douyin.com/qteVRR2Ghm4/` → `video/7672001499425164544` — yt-dlp vẫn 403 «Fresh cookies»; **browser + `temp/douyin_cookies.txt` tải OK** (~39 MB). Cloud fail vì Render **không có cookies** (image Git không chứa `temp/`).
+  - Bootstrap cookies lúc startup từ secret `DOUYIN_COOKIES_B64` / `DOUYIN_COOKIES_CONTENT` → ghi `temp/douyin_cookies.txt`.
+  - Browser bắt thêm URL CDN (`douyinvod`, `/video/tos/`, `mime_type=video…`) ngoài `aweme/detail` JSON.
+  - Smart acquire: **browser trước**, yt-dlp sau (yt-dlp hiện 403 dù có cookies).
+  - `.dockerignore` loại `temp/` khỏi build context.
+  - Message lỗi rõ: thiếu cookies vs cookies hết hạn/IP datacenter.
+- Files changed: `ytdlp.py` (`bootstrap_cookies_from_env`), `browser.py`, `smart.py`, `webui.py`, `config.py`, `.dockerignore`, `tests/test_douyin_source.py`
+- Tests run: `pytest tests/test_douyin_source.py -k "smart_strategy or browser_available or bootstrap_cookies"`
+- Result: unit tests PASS; live local acquire PASS với cookies hiện có
+- Known issues: Render vẫn cần operator dán secret cookies còn hạn; IP datacenter có thể captcha dù có cookies
+- Next step: **Redeploy Render** + set `DOUYIN_COOKIES_B64` (PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes('temp\douyin_cookies.txt'))`)
+
+---
+
+## 2026-09-25 (Sửa browser_available luôn True trên cloud — fallback yt-dlp)
+
+- Phase: 19.5 (Cloud Douyin ingest)
+- What changed:
+  - Nguyên nhân lỗi web: `browser_available()` **return True** dù chưa có binary Chromium → SmartAcquire cố mở Playwright → `Executable doesn't exist at /root/.cache/ms-playwright/...` (message install hint).
+  - Sửa: chỉ `True` khi tìm thấy chrome/headless-shell thật; thiếu Chromium → **yt-dlp ngay**.
+  - Smart: nếu lỗi «executable doesn't exist» thì ưu tiên message yt-dlp (cookies) thay vì hint Playwright dài.
+  - Dockerfile: assert sau `playwright install` để image không ship thiếu browser.
+- Files changed: `core/douyin_source/strategies/browser.py`, `smart.py`, `Dockerfile`, `tests/test_douyin_source.py`
+- Tests run: `pytest tests/test_douyin_source.py -k "smart_strategy or browser_available"`
+- Next step: **rebuild + redeploy** image Render; đảm bảo `temp/douyin_cookies.txt` (hoặc secret cookies) có trên server
+
+---
+
 ## 2026-09-25 (Cài Đặt Playwright Chromium Vào Dockerfile Backend Render & Xử Lý Triệt Để Lỗi Failed to fetch / Ingestion 400)
 
 - Phase: 19.5 (Cloud Backend Playwright Ingestion & Frontend Fetch Error Resilience)

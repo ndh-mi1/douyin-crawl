@@ -56,6 +56,50 @@ def resolve_cookies_file() -> Path | None:
     return None
 
 
+def bootstrap_cookies_from_env() -> Path | None:
+    """
+    Materialize Netscape cookies on disk from Render/Vercel-style secrets.
+
+    Supports either:
+    - ``DOUYIN_COOKIES_CONTENT`` — raw Netscape ``cookies.txt`` body
+    - ``DOUYIN_COOKIES_B64`` — same body, base64-encoded (safer in dashboards)
+
+    Writes to ``temp/douyin_cookies.txt`` so ``resolve_cookies_file()`` picks it up.
+    Does nothing when both env vars are empty (local file / DOUYIN_COOKIES_FILE win).
+    """
+    import base64
+
+    raw = (os.getenv("DOUYIN_COOKIES_CONTENT") or "").strip()
+    if not raw:
+        b64 = (os.getenv("DOUYIN_COOKIES_B64") or "").strip()
+        if b64:
+            try:
+                raw = base64.b64decode(b64).decode("utf-8", errors="strict")
+            except Exception as exc:
+                raise DouyinSourceError(
+                    f"DOUYIN_COOKIES_B64 không giải mã được: {exc}"
+                ) from exc
+    if not raw:
+        return resolve_cookies_file()
+
+    # Netscape files usually start with a comment or a tab-separated domain line.
+    looks_netscape = (
+        raw.lstrip().startswith("#")
+        or "\t" in raw.splitlines()[0]
+        or any(line.startswith(".") and "\t" in line for line in raw.splitlines()[:20])
+    )
+    if not looks_netscape:
+        raise DouyinSourceError(
+            "DOUYIN_COOKIES_CONTENT/B64 không giống file Netscape cookies.txt."
+        )
+
+    config.TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    dest = config.TEMP_DIR / "douyin_cookies.txt"
+    dest.write_text(raw if raw.endswith("\n") else raw + "\n", encoding="utf-8")
+    logger.info("Bootstrapped Douyin cookies → %s (%d bytes)", dest, dest.stat().st_size)
+    return dest.resolve()
+
+
 def _cookies_args() -> list[str]:
     """
     Cookie argv for yt-dlp.

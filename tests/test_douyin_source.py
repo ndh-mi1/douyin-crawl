@@ -279,11 +279,55 @@ def test_smart_strategy_calls_browser(tmp_path: Path) -> None:
     dummy_res = AcquireResult(local_path=tmp_path / "123.mp4", meta=dummy_meta)
 
     with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
-        with patch.object(BrowserAcquisitionStrategy, "acquire", return_value=dummy_res) as mock_acquire:
+        with patch.object(
+            BrowserAcquisitionStrategy, "acquire", return_value=dummy_res
+        ) as mock_acquire:
             strat = SmartAcquisitionStrategy()
             res = strat.acquire(dummy_meta, work_dir=tmp_path)
             assert res.local_path == tmp_path / "123.mp4"
             mock_acquire.assert_called_once()
+
+
+def test_smart_strategy_skips_browser_when_chromium_missing(tmp_path: Path) -> None:
+    from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
+    from core.douyin_source.strategies.smart import SmartAcquisitionStrategy
+    from core.douyin_source.strategies.ytdlp import YtDlpStrategy
+
+    dummy_meta = DouyinVideoMeta(video_id="789", webpage_url="https://www.douyin.com/video/789")
+    dummy_res = AcquireResult(local_path=tmp_path / "789.mp4", meta=dummy_meta)
+
+    with patch("core.douyin_source.strategies.browser.browser_available", return_value=False):
+        with patch.object(BrowserAcquisitionStrategy, "acquire") as mock_browser:
+            with patch.object(YtDlpStrategy, "acquire", return_value=dummy_res) as mock_ytdlp:
+                strat = SmartAcquisitionStrategy()
+                res = strat.acquire(dummy_meta, work_dir=tmp_path)
+                assert res.local_path == tmp_path / "789.mp4"
+                mock_browser.assert_not_called()
+                mock_ytdlp.assert_called_once()
+
+
+def test_bootstrap_cookies_from_env_content(tmp_path: Path, monkeypatch) -> None:
+    from core.douyin_source.strategies import ytdlp as ytdlp_mod
+
+    monkeypatch.setattr(ytdlp_mod.config, "TEMP_DIR", tmp_path)
+    body = "# Netscape HTTP Cookie File\n.douyin.com\tTRUE\t/\tFALSE\t0\tsessionid\tabc\n"
+    monkeypatch.setenv("DOUYIN_COOKIES_CONTENT", body)
+    monkeypatch.delenv("DOUYIN_COOKIES_B64", raising=False)
+    path = ytdlp_mod.bootstrap_cookies_from_env()
+    assert path is not None
+    assert path.is_file()
+    assert "sessionid" in path.read_text(encoding="utf-8")
+
+
+def test_browser_available_false_without_chromium_binary(tmp_path: Path, monkeypatch) -> None:
+    from core.douyin_source.strategies import browser as browser_mod
+
+    empty = tmp_path / "empty-ms-playwright"
+    empty.mkdir()
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(empty))
+    monkeypatch.setattr(browser_mod.Path, "home", lambda: tmp_path / "no-home")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "no-local"))
+    assert browser_mod.browser_available() is False
 
 
 def test_smart_strategy_falls_back_to_ytdlp(tmp_path: Path) -> None:
@@ -296,7 +340,9 @@ def test_smart_strategy_falls_back_to_ytdlp(tmp_path: Path) -> None:
 
     with patch("core.douyin_source.strategies.browser.browser_available", return_value=True):
         with patch.object(
-            BrowserAcquisitionStrategy, "acquire", side_effect=DouyinSourceError("browser timeout")
+            BrowserAcquisitionStrategy,
+            "acquire",
+            side_effect=DouyinSourceError("browser timeout"),
         ):
             with patch.object(YtDlpStrategy, "acquire", return_value=dummy_res) as mock_ytdlp:
                 strat = SmartAcquisitionStrategy()

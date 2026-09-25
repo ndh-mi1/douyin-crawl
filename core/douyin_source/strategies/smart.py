@@ -1,4 +1,4 @@
-"""Smart acquisition strategy: prefers Browser (bypasses a_bogus / 403), falls back to yt-dlp."""
+"""Smart acquisition strategy: browser first (a_bogus), yt-dlp fallback."""
 
 from __future__ import annotations
 
@@ -12,13 +12,19 @@ from core.errors import DouyinSourceError
 logger = logging.getLogger(__name__)
 
 
+def _is_fatal_douyin_error(message: str) -> bool:
+    low = message.lower()
+    return "note" in low or "vượt quá giới hạn" in low
+
+
 class SmartAcquisitionStrategy(MediaAcquisitionStrategy):
     """
-    Acquire Douyin videos intelligently:
-    1. If Playwright Chromium is available, use BrowserAcquisitionStrategy.
-       This natively executes Douyin's page JS to generate a_bogus signatures
-       and downloads high quality unwatermarked CDN streams without 403 errors.
-    2. If Browser is not available or fails, gracefully fall back to YtDlpStrategy.
+    Acquire Douyin videos intelligently.
+
+    Order (2026-09): **browser first** when Chromium is installed, then yt-dlp.
+    Douyin web detail needs client-side ``a_bogus``; yt-dlp currently 403s even
+    with a cookies file. Browser + cookies (or residential IP) is the working path.
+    No Chromium → yt-dlp only (needs cookies on cloud/datacenter).
     """
 
     name = "smart"
@@ -26,40 +32,43 @@ class SmartAcquisitionStrategy(MediaAcquisitionStrategy):
     def __init__(self, *, timeout_s: float = 120.0) -> None:
         self.timeout_s = float(timeout_s)
 
+    def _strategy_order(self) -> list[str]:
+        from core.douyin_source.strategies.browser import browser_available
+
+        if browser_available():
+            return ["browser", "ytdlp"]
+        return ["ytdlp"]
+
     def acquire(
         self,
         meta: DouyinVideoMeta,
         *,
         work_dir: Path,
     ) -> AcquireResult:
-        from core.douyin_source.strategies.browser import (
-            BrowserAcquisitionStrategy,
-            browser_available,
-        )
+        from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
         from core.douyin_source.strategies.ytdlp import YtDlpStrategy
 
-        if browser_available():
-            try:
-                return BrowserAcquisitionStrategy(timeout_s=self.timeout_s).acquire(
-                    meta, work_dir=work_dir
-                )
-            except DouyinSourceError as exc:
-                low = str(exc).lower()
-                if "note" in low or "vượt quá giới hạn" in low:
-                    raise
-                logger.warning(
-                    "Browser acquisition failed (%s); trying yt-dlp fallback...",
-                    exc,
-                )
-                try:
-                    return YtDlpStrategy(timeout_s=self.timeout_s).acquire(
-                        meta, work_dir=work_dir
-                    )
-                except DouyinSourceError:
-                    raise exc from None
+        ytdlp = YtDlpStrategy(timeout_s=self.timeout_s)
+        browser = BrowserAcquisitionStrategy(timeout_s=self.timeout_s)
+        errors: list[str] = []
 
-        return YtDlpStrategy(timeout_s=self.timeout_s).acquire(
-            meta, work_dir=work_dir
+        for name in self._strategy_order():
+            try:
+                if name == "ytdlp":
+                    logger.info("Smart acquire: trying yt-dlp")
+                    return ytdlp.acquire(meta, work_dir=work_dir)
+                logger.info("Smart acquire: trying browser")
+                return browser.acquire(meta, work_dir=work_dir)
+            except DouyinSourceError as exc:
+                if _is_fatal_douyin_error(str(exc)):
+                    raise
+                logger.warning("Smart acquire %s failed: %s", name, exc)
+                errors.append(f"{name}: {exc}")
+
+        raise DouyinSourceError(
+            "Không tải được video Douyin.\n" + "\n".join(errors)
+            if errors
+            else "Không tải được video Douyin."
         )
 
     async def async_acquire(
@@ -68,32 +77,28 @@ class SmartAcquisitionStrategy(MediaAcquisitionStrategy):
         *,
         work_dir: Path,
     ) -> AcquireResult:
-        from core.douyin_source.strategies.browser import (
-            BrowserAcquisitionStrategy,
-            browser_available,
-        )
+        from core.douyin_source.strategies.browser import BrowserAcquisitionStrategy
         from core.douyin_source.strategies.ytdlp import YtDlpStrategy
 
-        if browser_available():
-            try:
-                return await BrowserAcquisitionStrategy(timeout_s=self.timeout_s).async_acquire(
-                    meta, work_dir=work_dir
-                )
-            except DouyinSourceError as exc:
-                low = str(exc).lower()
-                if "note" in low or "vượt quá giới hạn" in low:
-                    raise
-                logger.warning(
-                    "Browser acquisition failed (%s); trying yt-dlp fallback...",
-                    exc,
-                )
-                try:
-                    return await YtDlpStrategy(timeout_s=self.timeout_s).async_acquire(
-                        meta, work_dir=work_dir
-                    )
-                except DouyinSourceError:
-                    raise exc from None
+        ytdlp = YtDlpStrategy(timeout_s=self.timeout_s)
+        browser = BrowserAcquisitionStrategy(timeout_s=self.timeout_s)
+        errors: list[str] = []
 
-        return await YtDlpStrategy(timeout_s=self.timeout_s).async_acquire(
-            meta, work_dir=work_dir
+        for name in self._strategy_order():
+            try:
+                if name == "ytdlp":
+                    logger.info("Smart acquire: trying yt-dlp")
+                    return await ytdlp.async_acquire(meta, work_dir=work_dir)
+                logger.info("Smart acquire: trying browser")
+                return await browser.async_acquire(meta, work_dir=work_dir)
+            except DouyinSourceError as exc:
+                if _is_fatal_douyin_error(str(exc)):
+                    raise
+                logger.warning("Smart acquire %s failed: %s", name, exc)
+                errors.append(f"{name}: {exc}")
+
+        raise DouyinSourceError(
+            "Không tải được video Douyin.\n" + "\n".join(errors)
+            if errors
+            else "Không tải được video Douyin."
         )

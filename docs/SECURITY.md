@@ -159,7 +159,7 @@ Current: FFmpeg/ffprobe via argument lists in `ffmpeg_utils`, `audio`, `renderer
 **Allowed (product):**
 
 - Douyin channel/video discovery and media acquisition for this tool, under modular strategies, with clear errors on platform blocks
-- User-supplied cookies/tokens **only via env vars** if a strategy requires them (never commit): `DOUYIN_COOKIES_FILE`, `DOUYIN_COOKIES_FROM_BROWSER`, or local `temp/douyin_cookies.txt` (gitignored working dir)
+- User-supplied cookies/tokens **only via env vars** if a strategy requires them (never commit): `DOUYIN_COOKIES_FILE`, `DOUYIN_COOKIES_FROM_BROWSER`, local `temp/douyin_cookies.txt` (gitignored), or cloud secrets **`DOUYIN_COOKIES_B64` / `DOUYIN_COOKIES_CONTENT`** (bootstrapped at webui startup into `temp/douyin_cookies.txt`; never log cookie values)
 
 ---
 

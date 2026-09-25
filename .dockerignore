@@ -1,0 +1,23 @@
+# Keep secrets and local working dirs out of the Render image build context.
+.git
+.cursor
+.agents
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+temp/
+logs/
+input/
+output/
+models/
+delivery/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+dist/
+*.mp4
+*.zip
+docs/
+tests/
+scratch/

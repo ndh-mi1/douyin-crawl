@@ -16,6 +16,7 @@ Keep tasks granular. Never mark complete without verification recorded in `PROGR
 
 ### [ƯU TIÊN 3] Đóng Gói & Triển Khai Cloud (Vercel Frontend + Render Backend + Supabase Persistence + PayOS)
 - [ ] **Render Backend Container**: Viết `Dockerfile` Debian-slim (FFmpeg, Python 3.11, requirements), cập nhật `webui.py` nhận diện `$PORT` và `HOST=0.0.0.0`, tạo file `render.yaml`.
+- [x] **Douyin cloud ingest cookies**: bootstrap `DOUYIN_COOKIES_B64`/`CONTENT` → `temp/douyin_cookies.txt`; browser CDN intercept; redeploy + set secret trên Render (2026-09-25).
 - [ ] **Supabase Database Persistence**: Kích hoạt `core/account_supabase.py` khi có cấu hình Supabase URL & Service Key, đảm bảo tài khoản, credit và đơn hàng PayOS lưu vĩnh viễn không bị xóa khi Render restart.
 - [ ] **Vercel Frontend**: Cấu hình proxy rewrite `frontend/vercel.json` (`/api/:path*` -> Render backend) và hỗ trợ `NEXT_PUBLIC_API_URL` trong `frontend/src/lib/api.ts`.
 - [ ] **PayOS Production Webhook**: Khai báo Webhook URL trên Render với HMAC-SHA256 signature verification + Realtime API polling dự phòng mỗi 3 giây.

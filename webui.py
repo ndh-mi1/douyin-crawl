@@ -1870,6 +1870,24 @@ def create_app():
         return result
 
     @app.on_event("startup")
+    def _bootstrap_douyin_cookies():
+        """Materialize Douyin cookies from Render secrets before any ingest."""
+        config.ensure_directories()
+        try:
+            from core.douyin_source.strategies.ytdlp import bootstrap_cookies_from_env
+
+            path = bootstrap_cookies_from_env()
+            if path is not None:
+                logger.info("Douyin cookies ready: %s", path)
+            else:
+                logger.warning(
+                    "Chưa có Douyin cookies — cloud ingest dễ thất bại. "
+                    "Set DOUYIN_COOKIES_B64 hoặc DOUYIN_COOKIES_CONTENT trên Render."
+                )
+        except Exception as exc:
+            logger.warning("Không bootstrap được Douyin cookies: %s", exc)
+
+    @app.on_event("startup")
     def _recover_orphan_jobs():
         """
         Settle jobs left mid-flight when the server was stopped.
