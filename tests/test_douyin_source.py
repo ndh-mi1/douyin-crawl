@@ -339,7 +339,24 @@ def test_bootstrap_cookies_from_gz_b64(tmp_path: Path, monkeypatch) -> None:
     assert "sessionid" in path.read_text(encoding="utf-8")
 
 
-def test_bootstrap_cookies_from_b64_parts(tmp_path: Path, monkeypatch) -> None:
+def test_bootstrap_cookies_gz_pasted_into_b64_key(tmp_path: Path, monkeypatch) -> None:
+    """User pasted DOUYIN_COOKIES_GZ_B64 content into DOUYIN_COOKIES_B64 by mistake."""
+    import base64
+    import gzip
+
+    from core.douyin_source.strategies import ytdlp as ytdlp_mod
+
+    monkeypatch.setattr(ytdlp_mod.config, "TEMP_DIR", tmp_path)
+    body = "# Netscape HTTP Cookie File\n.douyin.com\tTRUE\t/\tFALSE\t0\tsessionid\tmix\n"
+    gz_b64 = base64.b64encode(gzip.compress(body.encode("utf-8"))).decode("ascii")
+    monkeypatch.delenv("DOUYIN_COOKIES_CONTENT", raising=False)
+    monkeypatch.delenv("DOUYIN_COOKIES_GZ_B64", raising=False)
+    for i in range(1, 5):
+        monkeypatch.delenv(f"DOUYIN_COOKIES_B64_{i}", raising=False)
+    monkeypatch.setenv("DOUYIN_COOKIES_B64", gz_b64)
+    path = ytdlp_mod.bootstrap_cookies_from_env()
+    assert path is not None
+    assert "sessionid" in path.read_text(encoding="utf-8")
     import base64
 
     from core.douyin_source.strategies import ytdlp as ytdlp_mod

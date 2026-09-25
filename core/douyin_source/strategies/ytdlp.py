@@ -77,6 +77,15 @@ def _clean_b64(value: str) -> str:
     return "".join(text.split())  # drop whitespace / newlines / CR
 
 
+def _decode_cookie_payload(data: bytes) -> str:
+    """Decode raw or gzip-compressed Netscape cookies bytes to text."""
+    import gzip
+
+    if len(data) >= 2 and data[0] == 0x1F and data[1] == 0x8B:
+        data = gzip.decompress(data)
+    return data.decode("utf-8", errors="strict")
+
+
 def bootstrap_cookies_from_env() -> Path | None:
     """
     Materialize Netscape cookies on disk from Render/Vercel-style secrets.
@@ -85,6 +94,7 @@ def bootstrap_cookies_from_env() -> Path | None:
     - ``DOUYIN_COOKIES_CONTENT`` — raw Netscape ``cookies.txt`` body
     - ``DOUYIN_COOKIES_GZ_B64`` — gzip(cookies) then base64 (~½ size, easier to paste)
     - ``DOUYIN_COOKIES_B64`` — cookies body, base64-encoded
+      (also accepts gzip bytes if the GZ string was pasted into this name by mistake)
     - ``DOUYIN_COOKIES_B64_1`` + ``_2`` + … — same B64 split into short chunks
       (join in order; use when the dashboard truncates long pastes)
 
@@ -92,14 +102,13 @@ def bootstrap_cookies_from_env() -> Path | None:
     Does nothing when all env vars are empty (local file / DOUYIN_COOKIES_FILE win).
     """
     import base64
-    import gzip
 
     raw = (os.getenv("DOUYIN_COOKIES_CONTENT") or "").strip()
     if not raw:
         gz_b64 = _clean_b64(os.getenv("DOUYIN_COOKIES_GZ_B64") or "")
         if gz_b64:
             try:
-                raw = gzip.decompress(base64.b64decode(gz_b64)).decode("utf-8", errors="strict")
+                raw = _decode_cookie_payload(base64.b64decode(gz_b64))
             except Exception as exc:
                 raise DouyinSourceError(
                     f"DOUYIN_COOKIES_GZ_B64 không giải mã được: {exc}"
@@ -125,7 +134,8 @@ def bootstrap_cookies_from_env() -> Path | None:
                 pad = (-len(b64)) % 4
                 if pad:
                     b64 += "=" * pad
-                raw = base64.b64decode(b64).decode("utf-8", errors="strict")
+                # Accept both plain Netscape B64 and GZ-B64 pasted into the wrong key.
+                raw = _decode_cookie_payload(base64.b64decode(b64))
             except Exception as exc:
                 raise DouyinSourceError(
                     f"DOUYIN_COOKIES_B64 không giải mã được: {exc}"
