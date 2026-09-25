@@ -288,10 +288,12 @@ SPLIT_TARGET_HEIGHT = int(os.getenv("SPLIT_TARGET_HEIGHT", "1920"))
 DOUYIN_DEFAULT_LIMIT = int(os.getenv("DOUYIN_DEFAULT_LIMIT", "4"))
 # Netscape cookies.txt (optional). If unset, auto-use temp/douyin_cookies.txt when present.
 DOUYIN_COOKIES_FILE = os.getenv("DOUYIN_COOKIES_FILE", "").strip()
-# Cloud (Render): paste Netscape body or base64 into env; webui bootstraps temp/douyin_cookies.txt.
-# Never commit these values. Prefer B64 in dashboards that mangle multiline secrets.
+# Cloud (Render): paste Netscape body / base64 / gzip-base64 into env; webui bootstraps
+# temp/douyin_cookies.txt. Prefer DOUYIN_COOKIES_GZ_B64 (shorter) or B64_1..N chunks.
+# Never commit these values. Helper: scripts/make_render_cookie_env.ps1
 DOUYIN_COOKIES_CONTENT = os.getenv("DOUYIN_COOKIES_CONTENT", "").strip()
 DOUYIN_COOKIES_B64 = os.getenv("DOUYIN_COOKIES_B64", "").strip()
+DOUYIN_COOKIES_GZ_B64 = os.getenv("DOUYIN_COOKIES_GZ_B64", "").strip()
 # yt-dlp --cookies-from-browser value, e.g. chrome / edge / firefox (user's own browser).
 DOUYIN_COOKIES_FROM_BROWSER = os.getenv("DOUYIN_COOKIES_FROM_BROWSER", "").strip()
 # Video acquisition strategy: auto (smart: browser first, fallback yt-dlp) | browser | ytdlp

@@ -60,20 +60,50 @@ def bootstrap_cookies_from_env() -> Path | None:
     """
     Materialize Netscape cookies on disk from Render/Vercel-style secrets.
 
-    Supports either:
+    Supports (first match wins):
     - ``DOUYIN_COOKIES_CONTENT`` — raw Netscape ``cookies.txt`` body
-    - ``DOUYIN_COOKIES_B64`` — same body, base64-encoded (safer in dashboards)
+    - ``DOUYIN_COOKIES_GZ_B64`` — gzip(cookies) then base64 (~½ size, easier to paste)
+    - ``DOUYIN_COOKIES_B64`` — cookies body, base64-encoded
+    - ``DOUYIN_COOKIES_B64_1`` + ``_2`` + … — same B64 split into short chunks
+      (join in order; use when the dashboard truncates long pastes)
 
     Writes to ``temp/douyin_cookies.txt`` so ``resolve_cookies_file()`` picks it up.
-    Does nothing when both env vars are empty (local file / DOUYIN_COOKIES_FILE win).
+    Does nothing when all env vars are empty (local file / DOUYIN_COOKIES_FILE win).
     """
     import base64
+    import gzip
 
     raw = (os.getenv("DOUYIN_COOKIES_CONTENT") or "").strip()
     if not raw:
-        b64 = (os.getenv("DOUYIN_COOKIES_B64") or "").strip()
+        gz_b64 = (os.getenv("DOUYIN_COOKIES_GZ_B64") or "").strip().replace("\n", "").replace(" ", "")
+        if gz_b64:
+            try:
+                raw = gzip.decompress(base64.b64decode(gz_b64)).decode("utf-8", errors="strict")
+            except Exception as exc:
+                raise DouyinSourceError(
+                    f"DOUYIN_COOKIES_GZ_B64 không giải mã được: {exc}"
+                ) from exc
+
+    if not raw:
+        b64 = (os.getenv("DOUYIN_COOKIES_B64") or "").strip().replace("\n", "").replace(" ", "")
+        if not b64:
+            chunks: list[str] = []
+            for i in range(1, 21):
+                part = (
+                    os.getenv(f"DOUYIN_COOKIES_B64_{i}")
+                    or os.getenv(f"DOUYIN_COOKIES_B64_PART{i}")
+                    or ""
+                ).strip().replace("\n", "").replace(" ", "")
+                if part:
+                    chunks.append(part)
+            if chunks:
+                b64 = "".join(chunks)
         if b64:
             try:
+                # Allow accidental trailing junk like "OK" from a bad paste.
+                pad = (-len(b64)) % 4
+                if pad:
+                    b64 += "=" * pad
                 raw = base64.b64decode(b64).decode("utf-8", errors="strict")
             except Exception as exc:
                 raise DouyinSourceError(
