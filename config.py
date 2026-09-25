@@ -48,18 +48,31 @@ MAX_VIDEO_DURATION_S = float(os.getenv("MAX_VIDEO_DURATION_S", "180.0"))
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "10")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
 
-# Whisper / speech-to-text (medium+ recommended for readable Chinese subs)
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "medium")
+# Whisper / speech-to-text
+# On Render Free (~512MB) medium Whisper OOMs mid-transcribe. Auto-light defaults
+# when RENDER* is set; Windows desktop keeps medium for quality.
+_ON_RENDER = bool(
+    (os.getenv("RENDER") or "").strip()
+    or (os.getenv("RENDER_SERVICE_ID") or "").strip()
+    or (os.getenv("DOUYIN_CLOUD_LIGHT") or "").strip().lower() in {"1", "true", "yes"}
+)
+_WHISPER_MODEL_DEFAULT = "tiny" if _ON_RENDER else "medium"
+_WHISPER_COMPUTE_DEFAULT = "int8" if _ON_RENDER else "float16"
+_WHISPER_BEAM_DEFAULT = "1" if _ON_RENDER else "3"
+
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", _WHISPER_MODEL_DEFAULT)
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "auto")
-WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "float16")
+WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", _WHISPER_COMPUTE_DEFAULT)
 WHISPER_CUDA_PROBE = os.getenv("WHISPER_CUDA_PROBE", "1").strip().lower() not in {
     "0",
     "false",
     "no",
 }
-WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "3"))
+WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", _WHISPER_BEAM_DEFAULT))
 WHISPER_BEAM_SIZE_FAST = int(os.getenv("WHISPER_BEAM_SIZE_FAST", "1"))
-WHISPER_BEAM_SIZE_QUALITY = int(os.getenv("WHISPER_BEAM_SIZE_QUALITY", "5"))
+WHISPER_BEAM_SIZE_QUALITY = int(
+    os.getenv("WHISPER_BEAM_SIZE_QUALITY", "5" if not _ON_RENDER else "1")
+)
 WHISPER_VAD_FILTER = os.getenv("WHISPER_VAD_FILTER", "1").strip().lower() not in {
     "0",
     "false",

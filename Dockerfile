@@ -5,7 +5,12 @@ ENV PYTHONUNBUFFERED=1 \
     ALLOW_REMOTE_HOSTS=1 \
     HOST=0.0.0.0 \
     PORT=10000 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    WHISPER_MODEL=tiny \
+    WHISPER_COMPUTE_TYPE=int8 \
+    WHISPER_BEAM_SIZE=1 \
+    WHISPER_DEVICE=cpu \
+    DOUYIN_CLOUD_LIGHT=1
 
 # Install FFmpeg and system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -15,7 +15,15 @@ Entry format:
 - Next step:
 ```
 
-## 2026-09-25 (Cloud «Không tìm thấy luồng video» — cookies secret + CDN intercept)
+## 2026-09-26 (Render Free: Whisper tiny mặc định — hết OOM bước transcribe)
+
+- Phase: 19.5
+- What changed: Dockerfile + config auto-light khi `RENDER`/`DOUYIN_CLOUD_LIGHT`: `WHISPER_MODEL=tiny`, `int8`, beam 1. Desktop Windows vẫn `medium`.
+- Reason: Free 512MB kill process ở ASR với `medium`; user không nâng RAM.
+- Files: `config.py`, `Dockerfile`
+- Next: Redeploy; thử lại 1 clip ngắn trên Dịch lẻ.
+
+---
 
 - Phase: 19.5 (Cloud Douyin ingest)
 - What changed:
