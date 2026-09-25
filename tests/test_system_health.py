@@ -20,22 +20,31 @@ def test_collect_system_health_mocked() -> None:
         patch("core.system_health.probe_ffmpeg", return_value=(True, "ffmpeg", None)),
         patch("core.system_health.probe_demucs_installed", return_value=False),
         patch("core.system_health.probe_lameenc", return_value=False),
-        patch("core.system_health.probe_douyin_cookies", return_value=(None, False)),
+        patch(
+            "core.system_health.probe_douyin_cookies",
+            return_value=(None, False, "none", None),
+        ),
     ):
         snap = collect_system_health()
     assert snap.ffmpeg_ok is True
     assert snap.keep_music_available is False
     assert snap.recommended_audio_mode == "duck"
     assert snap.douyin_cookies_ok is False
+    assert snap.douyin_cookies_env == "none"
 
 
 def test_probe_douyin_cookies_ok_when_file(monkeypatch, tmp_path) -> None:
     cookie = tmp_path / "douyin_cookies.txt"
     cookie.write_text("# Netscape\n", encoding="utf-8")
     with patch(
-        "core.douyin_source.strategies.ytdlp.resolve_cookies_file",
+        "core.douyin_source.strategies.ytdlp.ensure_cookies_file",
         return_value=cookie,
+    ), patch(
+        "core.douyin_source.strategies.ytdlp.cookies_env_present",
+        return_value="none",
     ):
-        path, ok = probe_douyin_cookies()
+        path, ok, env, err = probe_douyin_cookies()
     assert ok is True
     assert path == str(cookie)
+    assert env == "none"
+    assert err is None
