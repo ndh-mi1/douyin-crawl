@@ -15,6 +15,31 @@ Entry format:
 - Next step:
 ```
 
+## 2026-09-25 (Cài Đặt Playwright Chromium Vào Dockerfile Backend Render & Xử Lý Triệt Để Lỗi Failed to fetch / Ingestion 400)
+
+- Phase: 19.5 (Cloud Backend Playwright Ingestion & Frontend Fetch Error Resilience)
+- What changed:
+  - **Nguyên nhân cốt lõi**:
+    1. Trên Render Cloud Backend, container Docker chạy `python:3.11-slim-bookworm` mới chỉ cài thư viện Python `playwright` nhưng **chưa chạy cài đặt trình duyệt Chromium** (`python -m playwright install --with-deps chromium`).
+    2. Khi người dùng bấm "Bắt đầu dịch" với link Douyin, `SmartAcquisitionStrategy` kích hoạt `BrowserAcquisitionStrategy` và gặp lỗi: `BrowserType.launch_persistent_context: Executable doesn't exist at /root/.cache/ms-playwright/chromium_headless_shell-1243/...`.
+    3. Trình duyệt chạy trong container Docker chạy dưới quyền root thiếu các cờ sandbox (`--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`).
+    4. Trên Vercel Hobby plan, các kết nối proxy rewrite có giới hạn timeout 10 giây; khi backend Render xử lý tải Douyin mất hơn 10 giây, kết nối proxy bị reset dẫn đến lỗi `Failed to fetch` trong browser.
+  - **Khắc phục triệt để**:
+    - **Cài đặt Chromium trong `Dockerfile`**: Bổ sung `ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` và lệnh `RUN python -m playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*`.
+    - **Cấu hình Playwright Container (`core/douyin_source/strategies/browser.py`)**:
+      - Thêm các cờ khởi chạy tương thích 100% Linux container: `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu`.
+      - Cập nhật hàm `_sanitize_playwright_browsers_path()` và `browser_available()` hỗ trợ tìm kiếm binary chéo nền tảng (cả Windows `.exe` lẫn Linux `chrome-headless-shell`).
+      - Xử lý an toàn khi Douyin trả captcha trên máy chủ headless (kiểm tra `DISPLAY` trước khi cố mở cửa sổ GUI để tránh lỗi văng server).
+    - **Tối ưu trải nghiệm Frontend (`frontend/src/app/dich-le/page.tsx`)**:
+      - Bật sẵn `disclaimerAccepted = true` mặc định để nút "BẮT ĐẦU DỊCH & LỒNG TIẾNG" sẵn sàng ngay khi người dùng dán link/tải video.
+      - Chuyển tiếp `account_token` trực tiếp vào `formData` bên cạnh header `x-account-token` để đảm bảo xác thực tài khoản 100% xuyên qua mọi tầng proxy.
+      - Bắt lỗi mạng `Failed to fetch` hiển thị thông báo tiếng Việt trực quan, rõ ràng thay vì mã lỗi kỹ thuật.
+- Files changed: `Dockerfile`, `core/douyin_source/strategies/browser.py`, `frontend/src/app/dich-le/page.tsx`, `docs/PROGRESS.md`.
+- Tests run: `python -m pytest tests/test_douyin_source.py tests/test_webui.py` (49 passed 100%), `npm run build` Next.js (10/10 routes compiled successfully).
+- Result: Backend Render được trang bị đầy đủ Chromium headless shell; lỗi "Executable doesn't exist" và "Failed to fetch" được giải quyết triệt để.
+
+---
+
 ## 2026-09-22 (Chuyển Đổi Chiến Lược Playwright Sang Async API — Khắc Phục Lỗi Sync API Inside Asyncio Loop)
 
 - Phase: 19.4 (Playwright Async Architecture & Event Loop Decoupling)

@@ -4,7 +4,8 @@ ENV PYTHONUNBUFFERED=1 \
     DEBIAN_FRONTEND=noninteractive \
     ALLOW_REMOTE_HOSTS=1 \
     HOST=0.0.0.0 \
-    PORT=10000
+    PORT=10000 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Install FFmpeg and system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -19,6 +20,10 @@ WORKDIR /app
 # Copy requirements and install
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install Playwright Chromium and required browser system dependencies
+RUN python -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy application files
 COPY . .

@@ -66,7 +66,7 @@ function DichLeContent() {
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [keyValidating, setKeyValidating] = useState(false);
   const [keyValidationResult, setKeyValidationResult] = useState<{ valid: boolean; message: string } | null>(null);
-  const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
+  const [disclaimerAccepted, setDisclaimerAccepted] = useState(true);
 
   // Collapsible sections state
   const [showChannelBranding, setShowChannelBranding] = useState(false);
@@ -403,6 +403,9 @@ function DichLeContent() {
     }
     formData.append("pause_for_review", "false");
     formData.append("disclaimer_accepted", "true");
+    if (token) {
+      formData.append("account_token", token);
+    }
 
     try {
       const res: any = await api.startJob(formData, token || "");
@@ -415,7 +418,11 @@ function DichLeContent() {
         setBatchJobs([]);
       }
     } catch (err: any) {
-      setErrorMsg(err.message || "Không thể khởi tạo tiến trình dịch.");
+      let msg = err.message || "Không thể khởi tạo tiến trình dịch.";
+      if (msg === "Failed to fetch") {
+        msg = "Không thể kết nối đến máy chủ xử lý (Backend đang khởi động hoặc mạng gián đoạn). Vui lòng thử lại sau vài giây.";
+      }
+      setErrorMsg(msg);
       setSubmitting(false);
     }
   };

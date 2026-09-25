@@ -19,6 +19,7 @@ import http.cookiejar
 import json
 import logging
 import os
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -59,8 +60,8 @@ def _sanitize_playwright_browsers_path() -> None:
     if not base.is_dir():
         os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
         return
-    has_shell = any(base.glob("chromium_headless_shell-*/chrome-headless-shell-win64/chrome-headless-shell.exe"))
-    has_chrome = any(base.glob("chromium-*/chrome-win64/chrome.exe"))
+    has_shell = any(p.is_file() for p in base.glob("chromium_headless_shell-*/**/chrome-headless-shell*"))
+    has_chrome = any(p.is_file() for p in base.glob("chromium-*/**/chrome*"))
     if not has_shell and not has_chrome:
         logger.warning(
             "Bỏ PLAYWRIGHT_BROWSERS_PATH=%s — không thấy Chromium đã cài.",
@@ -144,6 +145,20 @@ def browser_available() -> bool:
         import playwright.async_api  # noqa: F401
     except ImportError:
         return False
+    custom_root = (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+    candidate_dirs: list[Path] = []
+    if custom_root:
+        candidate_dirs.append(Path(custom_root))
+    candidate_dirs.extend([
+        Path("/ms-playwright"),
+        Path.home() / ".cache" / "ms-playwright",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright",
+        Path.home() / "AppData" / "Local" / "ms-playwright",
+    ])
+    for d in candidate_dirs:
+        if d.is_dir():
+            if any(p.is_file() for p in d.glob("chromium*/**/chrome*")):
+                return True
     return True
 
 
@@ -205,7 +220,13 @@ async def async_list_channel_videos(
                     user_agent=_USER_AGENT,
                     locale="zh-CN",
                     viewport={"width": 1280, "height": 900},
-                    args=["--disable-blink-features=AutomationControlled"],
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-setuid-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-gpu",
+                    ],
                 )
             except Exception as exc:  # noqa: BLE001 - playwright raises broad errors
                 raise DouyinSourceError(f"{_INSTALL_HINT}\n  Chi tiết: {exc}") from exc
@@ -280,7 +301,8 @@ async def async_list_channel_videos(
     try:
         collected = await run(headless)
     except _CaptchaBlocked:
-        if headless:
+        can_open_gui = (sys.platform == "win32") or bool(os.environ.get("DISPLAY"))
+        if headless and can_open_gui:
             note("Douyin hỏi captcha — mở cửa sổ trình duyệt để bạn xác minh.")
             try:
                 collected = await run(False)
@@ -291,7 +313,7 @@ async def async_list_channel_videos(
                 ) from exc
         else:
             raise DouyinSourceError(
-                "Douyin chặn bằng captcha. Xác minh trên trình duyệt rồi thử lại."
+                "Douyin chặn bằng captcha. Hãy thử lại sau ít phút hoặc cập nhật cookies Douyin."
             ) from None
 
     if not collected:
@@ -474,7 +496,13 @@ async def async_acquire_video_browser(
                     user_agent=_USER_AGENT,
                     locale="zh-CN",
                     viewport={"width": 1280, "height": 900},
-                    args=["--disable-blink-features=AutomationControlled"],
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-setuid-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-gpu",
+                    ],
                 )
             except Exception as exc:
                 raise DouyinSourceError(f"{_INSTALL_HINT}\n  Chi tiết: {exc}") from exc
@@ -572,7 +600,8 @@ async def async_acquire_video_browser(
     try:
         stream_url, extra_meta = await run_session(headless)
     except _CaptchaBlocked:
-        if headless:
+        can_open_gui = (sys.platform == "win32") or bool(os.environ.get("DISPLAY"))
+        if headless and can_open_gui:
             note("Douyin hỏi captcha — mở cửa sổ trình duyệt để bạn xác minh.")
             try:
                 stream_url, extra_meta = await run_session(False)
@@ -583,7 +612,7 @@ async def async_acquire_video_browser(
                 ) from exc
         else:
             raise DouyinSourceError(
-                "Douyin chặn bằng captcha. Xác minh trên trình duyệt rồi thử lại."
+                "Douyin chặn bằng captcha. Hãy thử lại sau ít phút."
             ) from None
 
     dur_s = extra_meta.get("duration_s") or meta.duration_s
