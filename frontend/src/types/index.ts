@@ -5,6 +5,8 @@ export interface Account {
   free_remaining: number;
   credits: number;
   total_available: number;
+  minutes_remaining?: number;
+  credit_unit?: "minute" | string;
   gemini_api_key?: string;
   can_process: boolean;
   packages: CreditPackage[];
@@ -13,9 +15,11 @@ export interface Account {
 export interface CreditPackage {
   id: string;
   name: string;
-  price_vnd: number;
+  amount?: number;
+  price_vnd?: number;
   credits: number;
-  description: string;
+  desc?: string;
+  description?: string;
 }
 
 export interface JobLiveFields {

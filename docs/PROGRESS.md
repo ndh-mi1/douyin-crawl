@@ -15,7 +15,20 @@ Entry format:
 - Next step:
 ```
 
-## 2026-09-26 (Render Free: Whisper tiny mặc định — hết OOM bước transcribe)
+## 2026-09-26 (Pivot: Web showroom + App-only + credit theo phút)
+
+- Phase: 19.6
+- What changed:
+  - Billing: `minutes_to_charge`, `consume_credit(..., minutes)`, free=10, PayOS 30/70/160, deduct API nhận `duration_s`.
+  - `WEB_PIPELINE_ENABLED=0` trên Docker/Render; ingest/jobs/feed run → 403.
+  - Landing + PayOS modal + Auth/Terms: 1 credit = 1 phút; CTA chính = Tải App.
+  - AppOnlyBanner trên dich-le / kenh / kho-video.
+  - Supabase migration: `scripts/supabase_migrate_minutes.sql`.
+- Files: `core/account.py`, `account_supabase.py`, `payos.py`, `job_queue.py`, `webui.py`, `config.py`, `Dockerfile`, frontend, docs, tests.
+- Tests: `pytest tests/test_account.py tests/test_payos.py tests/test_hybrid_api.py tests/test_supabase_driver.py` — 27 passed.
+- Next: Deploy Render + Vercel; chạy SQL migration trên Supabase; đóng gói lại App zip nếu cần.
+
+---
 
 - Phase: 19.5
 - What changed: Dockerfile + config auto-light khi `RENDER`/`DOUYIN_CLOUD_LIGHT`: `WHISPER_MODEL=tiny`, `int8`, beam 1. Desktop Windows vẫn `medium`.

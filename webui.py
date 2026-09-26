@@ -223,6 +223,23 @@ def _truthy(value: str) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _require_web_pipeline() -> None:
+    """Block cloud web pipeline when App-only mode is on."""
+    if getattr(config, "WEB_PIPELINE_ENABLED", True):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "code": "web_pipeline_disabled",
+            "message": (
+                "Xử lý video chỉ chạy trên Windows App (máy của bạn). "
+                "Tải App tại trang chủ hoặc /api/app/download — Web chỉ dùng để giới thiệu và nạp phút."
+            ),
+            "download_url": "/api/app/download",
+        },
+    )
+
+
 def _optional_float(value: str) -> float | None:
     raw = (value or "").strip()
     if not raw:
@@ -545,6 +562,9 @@ def create_app():
                 "ok": snap.ffmpeg_ok,
                 "host": HOST,
                 "port": PORT,
+                "web_pipeline_enabled": bool(getattr(config, "WEB_PIPELINE_ENABLED", True)),
+                "credit_unit": "minute",
+                "free_minutes": int(getattr(config, "FREE_MINUTES", 10) or 10),
                 "features": ["douyin_ingest", "library", "quality_presets", "channel_feed", "gemini_polish"],
             }
         )
@@ -886,6 +906,7 @@ def create_app():
         account_token: str = Form(""),
         disclaimer_accepted: str = Form("true"),
     ):
+        _require_web_pipeline()
         from core.douyin_source import extract_douyin_urls, ingest_douyin_url
 
         if (disclaimer_accepted or "").strip().lower() in {"0", "false", "no"}:
@@ -899,7 +920,7 @@ def create_app():
         if not acc.can_process():
             raise HTTPException(
                 status_code=402,
-                detail="Tài khoản đã hết lượt miễn phí và credit. Vui lòng nạp thêm credit để tiếp tục.",
+                detail="Tài khoản đã hết phút miễn phí và phút đã nạp. Vui lòng nạp thêm để tiếp tục.",
             )
 
         paste = (url or "").strip()
@@ -1067,6 +1088,7 @@ def create_app():
         account_token: str = Form(""),
         disclaimer_accepted: str = Form("true"),
     ):
+        _require_web_pipeline()
         if (disclaimer_accepted or "").strip().lower() in {"0", "false", "no"}:
             raise HTTPException(
                 status_code=400,
@@ -1078,7 +1100,7 @@ def create_app():
         if not acc.can_process():
             raise HTTPException(
                 status_code=402,
-                detail="Tài khoản đã hết lượt miễn phí và credit. Vui lòng nạp thêm credit để tiếp tục.",
+                detail="Tài khoản đã hết phút miễn phí và phút đã nạp. Vui lòng nạp thêm để tiếp tục.",
             )
 
         dub_flag, replace_flag, duck_flag, keep_music_flag = _parse_audio_mode(
@@ -1813,6 +1835,7 @@ def create_app():
 
     @app.post("/api/feed/refresh-catalog")
     def refresh_feed_catalog(channel_url: str = Form(""), channel_id: str = Form("")):
+        _require_web_pipeline()
         from core.channel_feed import (
             load_feed_config,
             refresh_all_catalogs,
@@ -1854,6 +1877,7 @@ def create_app():
 
     @app.post("/api/feed/run")
     def run_feed(force: str = Form("false"), channel_id: str = Form("")):
+        _require_web_pipeline()
         from core.channel_feed import run_channel_feed
 
         result = run_channel_feed(
@@ -1926,6 +1950,8 @@ def create_app():
             "free_remaining": acc.free_remaining,
             "credits": acc.credits,
             "total_available": acc.total_available,
+            "minutes_remaining": acc.total_available,
+            "credit_unit": "minute",
             "gemini_api_key": getattr(acc, "gemini_api_key", "") or "",
             "can_process": acc.can_process(),
             "packages": list(CREDIT_PACKAGES.values()),
@@ -2173,8 +2199,14 @@ def create_app():
             "free_remaining": acc.free_remaining,
             "credits": acc.credits,
             "total_available": acc.total_available,
+            "minutes_remaining": acc.total_available,
+            "credit_unit": "minute",
             "can_process": acc.can_process(),
-            "message": "Bản quyền hợp lệ" if acc.can_process() else "Tài khoản đã hết lượt miễn phí và credit",
+            "message": (
+                "Bản quyền hợp lệ"
+                if acc.can_process()
+                else "Tài khoản đã hết phút miễn phí và phút đã nạp"
+            ),
         }
 
     @app.post("/api/app/deduct-credit")
@@ -2182,21 +2214,43 @@ def create_app():
         request: Request,
         token: str = Form(""),
         job_id: str = Form(""),
+        duration_s: str = Form(""),
+        minutes: str = Form(""),
     ):
+        from core.account import minutes_to_charge
+
         tok = (token or "").strip() or request.headers.get("x-account-token") or ""
         if not tok:
             raise HTTPException(status_code=401, detail="Thiếu mã token")
         if not (job_id or "").strip():
             raise HTTPException(status_code=400, detail="Thiếu job_id")
-        ok, reason = consume_credit(tok, job_id)
+
+        mins_raw = (minutes or "").strip()
+        dur_raw = (duration_s or "").strip()
+        if mins_raw:
+            try:
+                charge = max(1, int(float(mins_raw)))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="minutes không hợp lệ") from exc
+        elif dur_raw:
+            try:
+                charge = minutes_to_charge(float(dur_raw))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="duration_s không hợp lệ") from exc
+        else:
+            charge = 1
+
+        ok, reason = consume_credit(tok, job_id, minutes=charge)
         if not ok:
             raise HTTPException(status_code=402, detail=reason)
         acc = get_account_by_token(tok)
         return {
             "success": True,
             "reason": reason,
+            "minutes_charged": charge,
             "account_id": acc.account_id if acc else "",
             "total_available": acc.total_available if acc else 0,
+            "minutes_remaining": acc.total_available if acc else 0,
         }
 
     @app.get("/api/app/package-info")

@@ -49,8 +49,8 @@ export default function TermsPage() {
             2. Quy Định Về Tài Khoản & Credit
           </h2>
           <ul className="list-disc list-inside space-y-2 text-muted">
-            <li>Mỗi tài khoản mới khi đăng ký hợp lệ được tặng 01 lượt dịch miễn phí (Free Credit) để trải nghiệm chất lượng.</li>
-            <li>Credits được mua qua cổng thanh toán PayOS (VietQR) có giá trị sử dụng vĩnh viễn cho đến khi sử dụng hết lượt dịch.</li>
+            <li>Mỗi tài khoản mới khi đăng ký hợp lệ được tặng <strong>10 phút</strong> miễn phí (1 credit = 1 phút video nguồn, làm tròn lên tối thiểu 1 phút).</li>
+            <li>Phút mua qua cổng thanh toán PayOS (VietQR) có giá trị sử dụng vĩnh viễn cho đến khi dùng hết. Xử lý video chỉ chạy trên Windows App trên máy khách.</li>
             <li>Credits không có giá trị quy đổi ngược lại thành tiền mặt và không hỗ trợ chuyển nhượng giữa các tài khoản khác nhau.</li>
             <li>Hệ thống chỉ khấu trừ 01 credit sau khi video hoàn thành toàn bộ các công đoạn (ASR, Dịch, TTS, Render) và sẵn sàng tải về.</li>
           </ul>

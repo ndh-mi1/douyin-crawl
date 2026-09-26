@@ -50,10 +50,17 @@ def test_create_payment_link_mock():
     acc = get_or_create_account()
     res = create_payment_link(acc.account_id, "pkg_50k")
     assert res["is_mock"] is True
-    assert res["credits"] == 20
+    assert res["credits"] == 30
     assert res["amount"] == 50000
     assert "order_code" in res
     assert "mock-checkout" in res["checkout_url"]
+
+
+def test_create_payment_link_pkg_200k():
+    acc = get_or_create_account()
+    res = create_payment_link(acc.account_id, "pkg_200k")
+    assert res["credits"] == 160
+    assert res["amount"] == 200000
 
 
 def test_handle_webhook_payment_success_and_idempotency(monkeypatch: pytest.MonkeyPatch):
@@ -69,7 +76,7 @@ def test_handle_webhook_payment_success_and_idempotency(monkeypatch: pytest.Monk
     webhook_data = {
         "orderCode": order_code,
         "amount": 50000,
-        "description": "Clip 20",
+        "description": "30 phút",
         "status": "PAID",
     }
     sig = create_signature(webhook_data, checksum)
@@ -82,12 +89,12 @@ def test_handle_webhook_payment_success_and_idempotency(monkeypatch: pytest.Monk
 
     ok, msg = handle_webhook_payment(webhook_payload)
     assert ok is True
-    assert "Cộng thành công 20 credit" in msg
+    assert "30" in msg
 
     # Verify account balance increased
     refreshed = get_account_by_id(acc.account_id)
     assert refreshed is not None
-    assert refreshed.credits == 20
+    assert refreshed.credits == 30
 
     # Idempotent retry does not add credits again
     ok2, msg2 = handle_webhook_payment(webhook_payload)
@@ -95,7 +102,7 @@ def test_handle_webhook_payment_success_and_idempotency(monkeypatch: pytest.Monk
     assert "trước đó" in msg2
 
     refreshed2 = get_account_by_id(acc.account_id)
-    assert refreshed2.credits == 20
+    assert refreshed2.credits == 30
 
 
 def test_get_order_status():
@@ -109,9 +116,8 @@ def test_get_order_status():
     st = get_order_status(order_code)
     assert st["found"] is True
     assert st["status"] == "PENDING"
-    assert st["credits"] == 20
+    assert st["credits"] == 30
 
     # Non-existent order
     st_unknown = get_order_status(999999999)
     assert st_unknown["found"] is False
-

@@ -100,7 +100,7 @@ export default function AuthModal() {
         setSuccessMsg("Đăng nhập thành công!");
       } else {
         await register(cleanEmail, password);
-        setSuccessMsg("Đăng ký thành công! Tặng bạn 1 lượt dịch miễn phí.");
+        setSuccessMsg("Đăng ký thành công! Tặng bạn 10 phút miễn phí.");
       }
     } catch (err: any) {
       setError(err.message || "Đã xảy ra lỗi, vui lòng thử lại.");
@@ -157,7 +157,7 @@ export default function AuthModal() {
           <div className="mb-5 flex items-center gap-2.5 rounded-2xl bg-lime/10 border border-lime/30 p-3.5 text-xs text-lime">
             <Gift className="h-4 w-4 flex-shrink-0" />
             <span className="font-mono text-[11px] uppercase tracking-wider">
-              Tặng ngay 1 clip miễn phí khi tạo tài khoản
+              Tặng ngay 10 phút miễn phí khi tạo tài khoản
             </span>
           </div>
         )}
@@ -454,7 +454,7 @@ export default function AuthModal() {
                   onClick={() => resetForm("register")}
                   className="text-lime underline hover:text-lime-hover font-semibold ml-1"
                 >
-                  Đăng ký nhận 1 clip miễn phí
+                  Đăng ký nhận 10 phút miễn phí
                 </button>
               </p>
             ) : (

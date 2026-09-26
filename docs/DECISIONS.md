@@ -11,7 +11,13 @@ Format for new entries:
 
 ---
 
-## 2026-09-25 — Cloud Douyin cookies via env secret + browser-first acquire
+## 2026-09-26 — Web showroom + App-only runtime + credit = phút
+
+- **Decision:** Web (Vercel) chỉ giới thiệu / đăng nhập / nạp PayOS / tải App. Pipeline Douyin→MP4 chỉ chạy trên **Windows App** (`WEB_PIPELINE_ENABLED=0` trên Render). Billing: **1 credit = 1 phút** nguồn, `max(1, ceil(duration/60))`. Free đăng ký = **10 phút**. Gói: 50k→30 · 100k→70 · 200k→160 phút.
+- **Reason:** Free Render không gánh Whisper; local đã chứng minh chạy được; trừ theo phút công bằng hơn trừ theo clip.
+- **Consequence:** Cloud ingest/jobs trả 403; App gọi `/api/app/deduct-credit` với `duration_s`/`minutes`. Chạy migration SQL `scripts/supabase_migrate_minutes.sql` trên Supabase.
+
+---
 
 - **Decision:** On Render/cloud, materialize Douyin Netscape cookies from `DOUYIN_COOKIES_B64` or `DOUYIN_COOKIES_CONTENT` at webui startup into `temp/douyin_cookies.txt`. Smart acquire prefers **browser → yt-dlp**. Browser also intercepts CDN media URLs, not only `aweme/detail` JSON.
 - **Reason:** Git deploy has no `temp/` cookies; yt-dlp Douyin extractor still 403s with cookies (needs `a_bogus`). Local residential + cookies works via Chromium; datacenter without cookies returns empty page → «Không tìm thấy luồng video».

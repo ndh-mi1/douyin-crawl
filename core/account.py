@@ -34,7 +34,7 @@ class Account:
     token: str
     email: str = ""
     password_hash: str = ""
-    free_remaining: int = 1
+    free_remaining: int = field(default_factory=lambda: int(config.FREE_MINUTES))
     credits: int = 0
     free_used: bool = False
     processed_jobs: list[str] = field(default_factory=list)
@@ -45,10 +45,33 @@ class Account:
 
     @property
     def total_available(self) -> int:
+        """Total minutes remaining (free + purchased)."""
         return max(0, self.free_remaining) + max(0, self.credits)
 
-    def can_process(self) -> bool:
-        return self.total_available > 0
+    def can_process(self, minutes: int = 1) -> bool:
+        need = max(1, int(minutes))
+        return self.total_available >= need
+
+
+def minutes_to_charge(duration_s: float | int | None) -> int:
+    """
+    Billable minutes for a source video.
+
+    Rule: max(1, ceil(duration_s / 60)). Missing/invalid duration → 1 minute.
+    """
+    import math
+
+    try:
+        secs = float(duration_s) if duration_s is not None else 0.0
+    except (TypeError, ValueError):
+        secs = 0.0
+    if secs <= 0:
+        return 1
+    return max(1, int(math.ceil(secs / 60.0)))
+
+
+def _default_free_minutes() -> int:
+    return max(0, int(getattr(config, "FREE_MINUTES", 10) or 10))
 
 
 def _load_accounts_locked() -> dict[str, dict[str, Any]]:
@@ -194,7 +217,7 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 def register_account(email: str, password: str) -> tuple[bool, Account | None, str]:
-    """Register a new account with email and password, giving 1 free clip."""
+    """Register a new account with email and password (free minutes from config)."""
     clean_email = (email or "").strip().lower()
     clean_pass = (password or "").strip()
 
@@ -223,7 +246,7 @@ def register_account(email: str, password: str) -> tuple[bool, Account | None, s
                 token=new_token,
                 email=clean_email,
                 password_hash=pwd_hash,
-                free_remaining=1,
+                free_remaining=_default_free_minutes(),
                 credits=0,
                 raw_password=clean_pass,
             )
@@ -232,7 +255,7 @@ def register_account(email: str, password: str) -> tuple[bool, Account | None, s
                 token=new_token,
                 email=clean_email,
                 password_hash=pwd_hash,
-                free_remaining=1,
+                free_remaining=_default_free_minutes(),
                 credits=0,
                 free_used=False,
                 processed_jobs=[],
@@ -256,7 +279,7 @@ def register_account(email: str, password: str) -> tuple[bool, Account | None, s
             token=new_token,
             email=clean_email,
             password_hash=pwd_hash,
-            free_remaining=1,
+            free_remaining=_default_free_minutes(),
             credits=0,
             free_used=False,
             processed_jobs=[],
@@ -286,7 +309,7 @@ def authenticate_account(email: str, password: str) -> tuple[bool, Account | Non
 
 
 def get_or_create_google_account(email: str) -> Account:
-    """Find existing account by email or create a new one with 1 free credit."""
+    """Find existing account by email or create one with free minutes."""
     clean_email = (email or "").strip().lower()
     existing = get_account_by_email(clean_email)
     if existing:
@@ -304,7 +327,7 @@ def get_or_create_google_account(email: str) -> Account:
                 token=new_token,
                 email=clean_email,
                 password_hash="",
-                free_remaining=1,
+                free_remaining=_default_free_minutes(),
                 credits=0,
             )
             if row:
@@ -312,7 +335,7 @@ def get_or_create_google_account(email: str) -> Account:
                     account_id=row["account_id"],
                     token=row["token"],
                     email=clean_email,
-                    free_remaining=1,
+                    free_remaining=_default_free_minutes(),
                     credits=0,
                 )
         except Exception as exc:
@@ -325,7 +348,7 @@ def get_or_create_google_account(email: str) -> Account:
             token=new_token,
             email=clean_email,
             password_hash="",
-            free_remaining=1,
+            free_remaining=_default_free_minutes(),
             credits=0,
             free_used=False,
             processed_jobs=[],
@@ -338,9 +361,9 @@ def get_or_create_google_account(email: str) -> Account:
 
 def get_or_create_account(token: str | None = None, email: str = "") -> Account:
     """
-    Get existing account by token or create a fresh one with 1 free clip.
+    Get existing account by token or create a fresh one with free minutes.
 
-    Separates free_remaining from purchased PayOS credits.
+    Separates free_remaining (trial minutes) from purchased PayOS minutes.
     """
     if token:
         existing = get_account_by_token(token)
@@ -357,14 +380,14 @@ def get_or_create_account(token: str | None = None, email: str = "") -> Account:
                 account_id=account_id,
                 token=new_token,
                 email=email.strip().lower(),
-                free_remaining=1,
+                free_remaining=_default_free_minutes(),
                 credits=0,
             )
             acc = Account(
                 account_id=account_id,
                 token=new_token,
                 email=email.strip(),
-                free_remaining=1,
+                free_remaining=_default_free_minutes(),
                 credits=0,
                 free_used=False,
                 processed_jobs=[],
@@ -382,31 +405,38 @@ def get_or_create_account(token: str | None = None, email: str = "") -> Account:
             account_id=account_id,
             token=new_token,
             email=email.strip(),
-            free_remaining=1,
+            free_remaining=_default_free_minutes(),
             credits=0,
             free_used=False,
             processed_jobs=[],
         )
         data[account_id] = asdict(acc)
         _save_accounts_locked(data)
-        logger.info("Created new account %s with 1 free credit", account_id)
+        logger.info(
+            "Created new account %s with %d free minutes",
+            account_id,
+            _default_free_minutes(),
+        )
         return acc
 
 
-def consume_credit(token_or_id: str, job_id: str) -> tuple[bool, str]:
+def consume_credit(
+    token_or_id: str,
+    job_id: str,
+    minutes: int = 1,
+) -> tuple[bool, str]:
     """
-    Deduct 1 credit for a completed job.
+    Deduct billable minutes for a job (1 credit = 1 minute).
 
     Idempotent: If job_id is already in processed_jobs, does not deduct again.
-    Order of deduction:
-    1. free_remaining (if > 0)
-    2. credits (purchased)
+    Order: free_remaining first, then purchased credits.
 
     Returns:
         (success, reason)
     """
     clean_target = (token_or_id or "").strip()
     clean_job = (job_id or "").strip()
+    need = max(1, int(minutes))
     if not clean_target:
         return False, "Thiếu token hoặc mã tài khoản"
     if not clean_job:
@@ -416,7 +446,7 @@ def consume_credit(token_or_id: str, job_id: str) -> tuple[bool, str]:
 
     if is_supabase_enabled():
         try:
-            return supabase_consume_credit(clean_target, clean_job)
+            return supabase_consume_credit(clean_target, clean_job, minutes=need)
         except Exception as exc:
             logger.error("Supabase consume_credit error, falling back to local: %s", exc)
 
@@ -434,34 +464,40 @@ def consume_credit(token_or_id: str, job_id: str) -> tuple[bool, str]:
         acc_dict = data[target_key]
         processed = acc_dict.get("processed_jobs") or []
 
-        # Idempotent check
         if clean_job in processed:
             logger.info("Job %s already consumed credit for account %s", clean_job, target_key)
             return True, "Đã trừ credit trước đó (idempotent)"
 
         free_rem = int(acc_dict.get("free_remaining") or 0)
         paid_credits = int(acc_dict.get("credits") or 0)
+        if free_rem + paid_credits < need:
+            return False, f"Tài khoản không đủ phút (cần {need}, còn {free_rem + paid_credits})"
 
-        if free_rem > 0:
-            acc_dict["free_remaining"] = free_rem - 1
+        from_free = min(free_rem, need)
+        from_paid = need - from_free
+        acc_dict["free_remaining"] = free_rem - from_free
+        if from_free > 0:
             acc_dict["free_used"] = True
-            deducted_from = "lượt miễn phí"
-        elif paid_credits > 0:
-            acc_dict["credits"] = paid_credits - 1
-            deducted_from = "credit PayOS"
-        else:
-            return False, "Tài khoản không đủ credit"
+        acc_dict["credits"] = paid_credits - from_paid
+
+        parts: list[str] = []
+        if from_free:
+            parts.append(f"{from_free} phút miễn phí")
+        if from_paid:
+            parts.append(f"{from_paid} phút PayOS")
+        deducted_from = " + ".join(parts) if parts else f"{need} phút"
 
         processed.append(clean_job)
         acc_dict["processed_jobs"] = processed
         _save_accounts_locked(data)
         logger.info(
-            "Consumed 1 credit (%s) for account %s on job %s",
+            "Consumed %d min (%s) for account %s on job %s",
+            need,
             deducted_from,
             target_key,
             clean_job,
         )
-        return True, f"Trừ 1 credit thành công ({deducted_from})"
+        return True, f"Trừ {need} phút thành công ({deducted_from})"
 
 
 def add_credits(account_id: str, amount: int, order_code: int | str = "") -> Account:

@@ -49,7 +49,7 @@ def test_supabase_driver_fallback_to_local_when_disabled(tmp_path):
         assert ok is True
         assert acc is not None
         assert acc.email == "fallback@test.com"
-        assert acc.free_remaining == 1
+        assert acc.free_remaining == 10
 
         # Verify auth
         auth_ok, auth_acc, _ = authenticate_account("fallback@test.com", "password123")
@@ -59,7 +59,7 @@ def test_supabase_driver_fallback_to_local_when_disabled(tmp_path):
         # Consume credit
         c_ok, c_msg = consume_credit(acc.token, "job_fb_1")
         assert c_ok is True
-        assert "lượt miễn phí" in c_msg
+        assert "miễn phí" in c_msg
 
         # Check idempotent
         c_ok2, c_msg2 = consume_credit(acc.token, "job_fb_1")

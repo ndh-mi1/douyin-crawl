@@ -389,6 +389,16 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
 
+# Account billing: 1 credit = 1 minute of source video (ceil, min 1).
+FREE_MINUTES = int(os.getenv("FREE_MINUTES", "10"))
+# Cloud Render showroom: disable Douyin ingest / job pipeline (App-only runtime).
+WEB_PIPELINE_ENABLED = os.getenv("WEB_PIPELINE_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+
 # PayOS payment gateway secrets
 PAYOS_CLIENT_ID = os.getenv("PAYOS_CLIENT_ID", "").strip()
 PAYOS_API_KEY = os.getenv("PAYOS_API_KEY", "").strip()

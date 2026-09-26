@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import SubtitleCoverSlider from "@/components/SubtitleCoverSlider";
 import BadgePositionSlider from "@/components/BadgePositionSlider";
 import BrandLogo from "@/components/BrandLogo";
+import AppOnlyBanner from "@/components/AppOnlyBanner";
 import { ChannelItem, JobLiveFields } from "@/types";
 import {
   Upload,
@@ -517,7 +518,7 @@ function DichLeContent() {
           <div className="text-right font-mono">
             <div className="text-[9px] uppercase tracking-widest text-muted">SỐ DƯ KHẢ DỤNG</div>
             <div className="text-xs font-bold text-lime flex items-center gap-1.5 justify-end">
-              <span>{totalAvailable} CREDIT</span>
+              <span>{totalAvailable} PHÚT</span>
             </div>
           </div>
           <button
@@ -528,6 +529,9 @@ function DichLeContent() {
           </button>
         </div>
       </div>
+
+      {/* App-only notice */}
+      <AppOnlyBanner />
 
       {/* Error alert */}
       {errorMsg && (
@@ -1138,18 +1142,18 @@ function DichLeContent() {
                 Bạn sắp xử lý: <span className="font-bold text-lime">{videoCount}</span> video
               </div>
               <div className="text-muted text-[11px]">
-                Credit sử dụng:{" "}
+                Phút ước tính (≥1 / video):{" "}
                 <span className="text-lime font-bold">
-                  {freeUsed > 0 ? `${freeUsed} Free ${creditsToUse > 0 ? `+ ${creditsToUse} Credit` : ""}` : `${creditsToUse} Credit`}
+                  {freeUsed > 0 ? `${freeUsed} Free ${creditsToUse > 0 ? `+ ${creditsToUse} phút` : ""}` : `${creditsToUse} phút`}
                 </span>
-                {" "}&middot; Số dư sau khi chạy: <span className="text-cream font-bold">{balanceAfter} Credit</span>
+                {" "}&middot; Số dư sau khi chạy (ước tính): <span className="text-cream font-bold">{balanceAfter} phút</span>
               </div>
             </div>
 
             <div className="font-mono text-[11px] text-muted">
               {totalAvailable < videoCount && (
                 <span className="text-amber-400 font-semibold">
-                  Cần nạp thêm {videoCount - totalAvailable} credit
+                  Cần nạp thêm ít nhất {videoCount - totalAvailable} phút
                 </span>
               )}
             </div>
@@ -1171,12 +1175,12 @@ function DichLeContent() {
             ) : videoCount > 1 ? (
               <>
                 <Play className="h-4 w-4 fill-background" />
-                <span>DỊCH {videoCount} VIDEO &middot; {creditsToUse} CREDIT</span>
+                <span>DỊCH {videoCount} VIDEO &middot; ~{Math.max(videoCount, creditsToUse)} PHÚT</span>
               </>
             ) : (
               <>
                 <Play className="h-4 w-4 fill-background" />
-                <span>BẮT ĐẦU DỊCH &amp; LỒNG TIẾNG ({creditsToUse > 0 ? `${creditsToUse} CREDIT` : "MIỄN PHÍ"})</span>
+                <span>BẮT ĐẦU DỊCH &amp; LỒNG TIẾNG ({creditsToUse > 0 ? `~${Math.max(1, creditsToUse)} PHÚT` : "DÙNG PHÚT FREE"})</span>
               </>
             )}
           </button>

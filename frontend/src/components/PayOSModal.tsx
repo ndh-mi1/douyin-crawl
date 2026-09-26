@@ -85,7 +85,7 @@ export default function PayOSModal() {
             </div>
             <h4 className="font-sans text-lg font-bold text-cream mb-2">Thanh Toán Hoàn Tất!</h4>
             <p className="font-mono text-xs text-muted max-w-xs mb-6">
-              Credit đã được nạp thành công vào tài khoản của bạn.
+              Phút đã được nạp thành công vào tài khoản của bạn.
             </p>
             <button
               onClick={handleClose}
@@ -140,8 +140,10 @@ export default function PayOSModal() {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Package 50k */}
+            <p className="font-mono text-[11px] text-muted text-center">
+              1 CREDIT = 1 PHÚT video · làm tròn lên (tối thiểu 1 phút)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div
                 onClick={() => setSelectedPackage("pkg_50k")}
                 className={`cursor-pointer rounded-2xl p-4 border transition-all ${
@@ -151,15 +153,14 @@ export default function PayOSModal() {
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted">Phổ Thông</span>
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted">Khám phá</span>
                   {selectedPackage === "pkg_50k" && <span className="h-2 w-2 rounded-full bg-lime" />}
                 </div>
                 <div className="text-lg font-mono font-bold text-cream mb-1">50.000 đ</div>
-                <div className="font-mono text-xs font-bold text-lime mb-1">20 CREDITS</div>
-                <p className="font-mono text-[10px] text-muted">2.500 đ / video</p>
+                <div className="font-mono text-xs font-bold text-lime mb-1">30 PHÚT</div>
+                <p className="font-mono text-[10px] text-muted">~1.667 đ / phút</p>
               </div>
 
-              {/* Package 100k */}
               <div
                 onClick={() => setSelectedPackage("pkg_100k")}
                 className={`cursor-pointer rounded-2xl p-4 border transition-all relative ${
@@ -169,18 +170,35 @@ export default function PayOSModal() {
                 }`}
               >
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="font-mono text-[10px] uppercase tracking-widest text-lime">TIẾT KIỆM 20%</span>
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-lime">TIẾT KIỆM</span>
                   {selectedPackage === "pkg_100k" && <span className="h-2 w-2 rounded-full bg-lime" />}
                 </div>
                 <div className="text-lg font-mono font-bold text-cream mb-1">100.000 đ</div>
-                <div className="font-mono text-xs font-bold text-lime mb-1">50 CREDITS</div>
-                <p className="font-mono text-[10px] text-muted">2.000 đ / video</p>
+                <div className="font-mono text-xs font-bold text-lime mb-1">70 PHÚT</div>
+                <p className="font-mono text-[10px] text-muted">~1.429 đ / phút</p>
+              </div>
+
+              <div
+                onClick={() => setSelectedPackage("pkg_200k")}
+                className={`cursor-pointer rounded-2xl p-4 border transition-all ${
+                  selectedPackage === "pkg_200k"
+                    ? "bg-evergreen border-lime"
+                    : "bg-background border-line hover:border-muted"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted">Pro</span>
+                  {selectedPackage === "pkg_200k" && <span className="h-2 w-2 rounded-full bg-lime" />}
+                </div>
+                <div className="text-lg font-mono font-bold text-cream mb-1">200.000 đ</div>
+                <div className="font-mono text-xs font-bold text-lime mb-1">160 PHÚT</div>
+                <p className="font-mono text-[10px] text-muted">1.250 đ / phút</p>
               </div>
             </div>
 
             <div className="rounded-xl bg-background border border-line p-3 font-mono text-[11px] text-muted flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-lime flex-shrink-0" />
-              <span>Credit vĩnh viễn không có ngày hết hạn.</span>
+              <span>Phút không hết hạn. Tài khoản mới tặng 10 phút miễn phí.</span>
             </div>
 
             <button

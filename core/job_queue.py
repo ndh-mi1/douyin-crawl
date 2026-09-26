@@ -135,15 +135,43 @@ class WebJobQueue:
             except Exception as exc:
                 logger.error("WebJobQueue error running job %s: %s", item.job_id, exc, exc_info=True)
             finally:
-                # Deduct credit if job succeeded
+                # Deduct minutes if job succeeded (1 credit = 1 minute, ceil)
                 if item.account_token:
                     status_path = config.JOBS_DIR / item.job_id / "status.json"
                     if status_path.is_file():
                         try:
                             st = read_status(status_path)
                             if st.status == "done":
-                                ok, reason = consume_credit(item.account_token, item.job_id)
-                                logger.info("Account credit deduction for job %s: %s (%s)", item.job_id, ok, reason)
+                                from core.account import minutes_to_charge
+
+                                dur = None
+                                arts = st.artifacts or {}
+                                for key in ("duration_s", "source_duration_s", "media_duration_s"):
+                                    raw = arts.get(key)
+                                    if raw is not None and str(raw).strip() != "":
+                                        try:
+                                            dur = float(raw)
+                                            break
+                                        except (TypeError, ValueError):
+                                            pass
+                                if dur is None and st.input:
+                                    try:
+                                        from core.ffmpeg_utils import get_media_duration
+
+                                        dur = float(get_media_duration(Path(st.input)))
+                                    except Exception:
+                                        dur = None
+                                charge = minutes_to_charge(dur)
+                                ok, reason = consume_credit(
+                                    item.account_token, item.job_id, minutes=charge
+                                )
+                                logger.info(
+                                    "Account minute deduction for job %s: %s min → %s (%s)",
+                                    item.job_id,
+                                    charge,
+                                    ok,
+                                    reason,
+                                )
                         except Exception as exc:
                             logger.warning("Failed to check status for credit deduction: %s", exc)
 

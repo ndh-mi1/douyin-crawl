@@ -15,12 +15,12 @@ Keep tasks granular. Never mark complete without verification recorded in `PROGR
 - [ ] Quét toàn bộ codebase xác nhận không còn bất kỳ hardcoded secrets hay token nhạy cảm nào.
 
 ### [ƯU TIÊN 3] Đóng Gói & Triển Khai Cloud (Vercel Frontend + Render Backend + Supabase Persistence + PayOS)
-- [ ] **Render Backend Container**: Viết `Dockerfile` Debian-slim (FFmpeg, Python 3.11, requirements), cập nhật `webui.py` nhận diện `$PORT` và `HOST=0.0.0.0`, tạo file `render.yaml`.
-- [x] **Douyin cloud ingest cookies**: bootstrap `DOUYIN_COOKIES_B64`/`CONTENT` → `temp/douyin_cookies.txt`; browser CDN intercept; redeploy + set secret trên Render (2026-09-25).
+- [x] **Pivot App-only + phút** (2026-09-26): Web showroom; `WEB_PIPELINE_ENABLED=0`; free 10 phút; gói 30/70/160; deduct theo duration.
+- [ ] **Render Backend Container**: Redeploy image mới + set secrets; chạy `scripts/supabase_migrate_minutes.sql`.
 - [ ] **Supabase Database Persistence**: Kích hoạt `core/account_supabase.py` khi có cấu hình Supabase URL & Service Key, đảm bảo tài khoản, credit và đơn hàng PayOS lưu vĩnh viễn không bị xóa khi Render restart.
 - [ ] **Vercel Frontend**: Cấu hình proxy rewrite `frontend/vercel.json` (`/api/:path*` -> Render backend) và hỗ trợ `NEXT_PUBLIC_API_URL` trong `frontend/src/lib/api.ts`.
 - [ ] **PayOS Production Webhook**: Khai báo Webhook URL trên Render với HMAC-SHA256 signature verification + Realtime API polling dự phòng mỗi 3 giây.
-- [ ] **Chiến Lược Phễu**: Web Cloud làm Showroom/Demo 1 clip miễn phí (tối đa 3 phút) để chuyển đổi khách mua bản Windows App.
+- [ ] **Chiến Lược Phễu**: Web = showroom + nạp phút + tải App; runtime trên Windows App (1 credit = 1 phút, free 10 phút).
 
 ### [ƯU TIÊN 4] Đóng Gói Bản Windows App Lần Cuối — Bảo Mật Mã Nguồn (.pyc) & Onboarding Kit
 - [ ] Nâng cấp `scripts/package_windows_app.py`: Dùng `compileall` biên dịch toàn bộ `.py` sang bytecode `.pyc` (legacy in-place) và **xóa sạch 100% file `.py` mã nguồn gốc** khỏi bản nén phát hành.

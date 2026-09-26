@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS public.accounts (
     token TEXT UNIQUE NOT NULL,
     email TEXT UNIQUE,
     password_hash TEXT,
-    free_remaining INTEGER NOT NULL DEFAULT 1,
+    free_remaining INTEGER NOT NULL DEFAULT 10,
     credits INTEGER NOT NULL DEFAULT 0,
     free_used BOOLEAN NOT NULL DEFAULT FALSE,
     processed_jobs TEXT[] NOT NULL DEFAULT '{}',
@@ -85,10 +85,11 @@ BEGIN
     END IF;
 END $$;
 
--- 5. HELPER FUNCTION FOR ATOMIC CREDIT DEDUCTION
+-- 5. HELPER FUNCTION FOR ATOMIC CREDIT DEDUCTION (1 credit = 1 minute)
 CREATE OR REPLACE FUNCTION public.consume_credit_atomic(
     target_token_or_id TEXT,
-    job_uuid TEXT
+    job_uuid TEXT,
+    p_minutes INTEGER DEFAULT 1
 )
 RETURNS TABLE (
     success BOOLEAN,
@@ -98,9 +99,14 @@ RETURNS TABLE (
 ) AS $$
 DECLARE
     acc RECORD;
-    deducted_source TEXT;
+    need INTEGER;
+    from_free INTEGER;
+    from_paid INTEGER;
+    msg TEXT;
 BEGIN
-    SELECT * INTO acc FROM public.accounts 
+    need := GREATEST(1, COALESCE(p_minutes, 1));
+
+    SELECT * INTO acc FROM public.accounts
     WHERE account_id = target_token_or_id OR token = target_token_or_id
     FOR UPDATE;
 
@@ -109,31 +115,32 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Idempotent check
     IF job_uuid = ANY(acc.processed_jobs) THEN
         RETURN QUERY SELECT TRUE, 'Đã trừ credit trước đó (idempotent)'::TEXT, acc.free_remaining, acc.credits;
         RETURN;
     END IF;
 
-    IF acc.free_remaining > 0 THEN
-        UPDATE public.accounts
-        SET free_remaining = acc.free_remaining - 1,
-            free_used = TRUE,
-            processed_jobs = array_append(acc.processed_jobs, job_uuid),
-            updated_at = now()
-        WHERE account_id = acc.account_id;
-        deducted_source := 'lượt miễn phí';
-        RETURN QUERY SELECT TRUE, ('Trừ 1 credit thành công (' || deducted_source || ')')::TEXT, acc.free_remaining - 1, acc.credits;
-    ELSIF acc.credits > 0 THEN
-        UPDATE public.accounts
-        SET credits = acc.credits - 1,
-            processed_jobs = array_append(acc.processed_jobs, job_uuid),
-            updated_at = now()
-        WHERE account_id = acc.account_id;
-        deducted_source := 'credit PayOS';
-        RETURN QUERY SELECT TRUE, ('Trừ 1 credit thành công (' || deducted_source || ')')::TEXT, acc.free_remaining, acc.credits - 1;
-    ELSE
-        RETURN QUERY SELECT FALSE, 'Tài khoản không đủ credit'::TEXT, acc.free_remaining, acc.credits;
+    IF (acc.free_remaining + acc.credits) < need THEN
+        RETURN QUERY SELECT FALSE,
+            ('Tài khoản không đủ phút (cần ' || need || ', còn ' || (acc.free_remaining + acc.credits) || ')')::TEXT,
+            acc.free_remaining, acc.credits;
+        RETURN;
     END IF;
+
+    from_free := LEAST(acc.free_remaining, need);
+    from_paid := need - from_free;
+
+    UPDATE public.accounts
+    SET free_remaining = acc.free_remaining - from_free,
+        credits = acc.credits - from_paid,
+        free_used = CASE WHEN from_free > 0 THEN TRUE ELSE free_used END,
+        processed_jobs = array_append(acc.processed_jobs, job_uuid),
+        updated_at = now()
+    WHERE account_id = acc.account_id;
+
+    msg := 'Trừ ' || need || ' phút thành công';
+    RETURN QUERY SELECT TRUE, msg::TEXT,
+        acc.free_remaining - from_free,
+        acc.credits - from_paid;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;

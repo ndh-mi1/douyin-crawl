@@ -98,50 +98,46 @@ export default function HomePage() {
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 font-mono text-xs uppercase tracking-wider text-muted-dark pt-1">
                   <span className="flex items-center gap-2 text-evergreen font-bold">
                     <CheckCircle2 className="h-4 w-4 text-evergreen-dark" />
-                    1 video dùng thử miễn phí
+                    10 phút miễn phí khi đăng ký
                   </span>
                   <span className="flex items-center gap-2 text-evergreen font-bold">
                     <CheckCircle2 className="h-4 w-4 text-evergreen-dark" />
-                    Không cần cài đặt
+                    Chạy trên máy bạn (App)
                   </span>
                   <span className="flex items-center gap-2 text-evergreen font-bold">
                     <CheckCircle2 className="h-4 w-4 text-evergreen-dark" />
-                    Tự động xử lý &amp; xuất MP4
+                    1 credit = 1 phút video
                   </span>
                 </div>
               </div>
 
               {/* CTAs */}
               <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col gap-3 justify-end">
+                <a
+                  href={getDownloadUrl()}
+                  className="group inline-flex items-center justify-between gap-3 rounded-full bg-lime hover:bg-lime-hover text-background pl-7 pr-3 py-3 font-mono text-xs font-bold uppercase tracking-wider glow-lime glow-lime-hover shadow-lg transition-all"
+                >
+                  <span>TẢI APP WINDOWS</span>
+                  <span className="btn-icon-pill h-8 w-8 bg-background text-lime">
+                    <Download className="h-4 w-4" />
+                  </span>
+                </a>
+
                 {isLoggedIn ? (
-                  <Link
-                    href="/dich-le"
-                    className="group inline-flex items-center justify-between gap-3 rounded-full bg-lime hover:bg-lime-hover text-background pl-7 pr-3 py-3 font-mono text-xs font-bold uppercase tracking-wider glow-lime glow-lime-hover shadow-lg transition-all"
+                  <button
+                    onClick={() => openPayOSModal()}
+                    className="group inline-flex items-center justify-center gap-2 rounded-full glow-dark-btn text-cream px-6 py-3 font-mono text-xs font-semibold uppercase tracking-wider transition-all"
                   >
-                    <span>VÀO TOOL WORKSPACE</span>
-                    <span className="btn-icon-pill h-8 w-8 bg-background text-lime">
-                      <ArrowRight className="h-4 w-4" />
-                    </span>
-                  </Link>
+                    <span>NẠP PHÚT (PAYOS)</span>
+                  </button>
                 ) : (
                   <button
                     onClick={() => openAuthModal("register")}
-                    className="group inline-flex items-center justify-between gap-3 rounded-full bg-lime hover:bg-lime-hover text-background pl-7 pr-3 py-3 font-mono text-xs font-bold uppercase tracking-wider glow-lime glow-lime-hover shadow-lg transition-all"
+                    className="group inline-flex items-center justify-center gap-2 rounded-full glow-dark-btn text-cream px-6 py-3 font-mono text-xs font-semibold uppercase tracking-wider transition-all"
                   >
-                    <span>DÙNG THỬ 1 VIDEO MIỄN PHÍ</span>
-                    <span className="btn-icon-pill h-8 w-8 bg-background text-lime">
-                      <ArrowRight className="h-4 w-4" />
-                    </span>
+                    <span>ĐĂNG KÝ — TẶNG 10 PHÚT</span>
                   </button>
                 )}
-
-                <a
-                  href={getDownloadUrl()}
-                  className="group inline-flex items-center justify-center gap-2 rounded-full glow-dark-btn text-cream px-6 py-3 font-mono text-xs font-semibold uppercase tracking-wider transition-all"
-                >
-                  <Download className="h-3.5 w-3.5 text-lime transition-transform group-hover:-translate-y-0.5" />
-                  <span>TẢI APP WINDOWS</span>
-                </a>
               </div>
             </div>
 
@@ -498,7 +494,7 @@ export default function HomePage() {
               </h2>
             </div>
             <span className="font-mono text-xs text-muted">
-              CHUNG HỆ THỐNG TÀI KHOẢN &amp; PAYOS CREDIT
+              CHUNG TÀI KHOẢN &amp; PHÚT PAYOS · 1 CREDIT = 1 PHÚT
             </span>
           </div>
 
@@ -507,60 +503,54 @@ export default function HomePage() {
             <div className="rounded-2xl card-spotlight p-6 space-y-5 flex flex-col justify-between">
               <div className="space-y-4">
                 <div className="flex items-center justify-between font-mono text-xs">
-                  <span className="text-muted uppercase tracking-wider">NỀN TẢNG ONLINE</span>
-                  <span className="text-lime font-mono text-[10px] uppercase bg-lime/10 px-2.5 py-0.5 rounded-full border border-lime/30 font-bold shadow-[0_0_8px_rgba(197,242,110,0.2)]">ONLINE CLOUD</span>
+                  <span className="text-muted uppercase tracking-wider">WEBSITE</span>
+                  <span className="text-lime font-mono text-[10px] uppercase bg-lime/10 px-2.5 py-0.5 rounded-full border border-lime/30 font-bold">SHOWROOM</span>
                 </div>
-                <h3 className="text-lg font-bold uppercase text-cream font-sans">Dùng Ngay Trên Trình Duyệt</h3>
+                <h3 className="text-lg font-bold uppercase text-cream font-sans">Giới Thiệu &amp; Nạp Phút</h3>
                 <ul className="space-y-2.5 font-mono text-xs text-muted">
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Xử lý trực tiếp trên trình duyệt, không cần máy cấu hình cao
+                    <span className="text-lime">&bull;</span> Xem demo, bảng giá, đăng ký / đăng nhập
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Phù hợp video ngắn dưới 180 giây
+                    <span className="text-lime">&bull;</span> Nạp phút qua VietQR PayOS
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Tự động xóa file sau 24 giờ để đảm bảo quyền riêng tư
+                    <span className="text-lime">&bull;</span> Tải bộ cài Windows App
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Tặng 1 video trải nghiệm ngay khi đăng ký
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Không cần cài đặt bất kỳ phần mềm nào
+                    <span className="text-lime">&bull;</span> Không chạy dịch video trên cloud (tránh treo Free)
                   </li>
                 </ul>
               </div>
 
-              <Link
-                href="/dich-le"
+              <a
+                href="#pricing"
                 className="w-full text-center rounded-full glow-dark-btn py-3 font-mono text-xs font-bold uppercase tracking-wider text-cream transition-colors"
               >
-                Mở Tool Web
-              </Link>
+                Xem bảng giá phút
+              </a>
             </div>
 
             {/* Windows App */}
-            <div className="rounded-2xl card-spotlight p-6 space-y-5 flex flex-col justify-between border border-line/70 hover:border-lime/40">
+            <div className="rounded-2xl card-spotlight p-6 space-y-5 flex flex-col justify-between border border-lime/40">
               <div className="space-y-4">
                 <div className="flex items-center justify-between font-mono text-xs">
                   <span className="text-muted uppercase tracking-wider">ỨNG DỤNG MÁY TÍNH</span>
-                  <span className="text-lime font-mono text-[10px] uppercase bg-lime/10 px-2.5 py-0.5 rounded-full border border-lime/30 font-bold shadow-[0_0_8px_rgba(197,242,110,0.2)]">DESKTOP ENGINE</span>
+                  <span className="text-lime font-mono text-[10px] uppercase bg-lime/10 px-2.5 py-0.5 rounded-full border border-lime/30 font-bold shadow-[0_0_8px_rgba(197,242,110,0.2)]">RUNTIME CHÍNH</span>
                 </div>
-                <h3 className="text-lg font-bold uppercase text-cream font-sans">Xử Lý Trực Tiếp Trên Máy</h3>
+                <h3 className="text-lg font-bold uppercase text-cream font-sans">Xử Lý Toàn Bộ Trên Máy Bạn</h3>
                 <ul className="space-y-2.5 font-mono text-xs text-muted">
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> <strong className="text-cream">Tích hợp sẵn FFmpeg</strong>, tải về giải nén nhấp đúp là dùng ngay
+                    <span className="text-lime">&bull;</span> <strong className="text-cream">ASR / dịch / TTS / render</strong> trên PC của bạn
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> <strong className="text-cream">Không giới hạn thời lượng video</strong> (tùy ý theo cấu hình máy)
+                    <span className="text-lime">&bull;</span> FFmpeg có sẵn — giải nén, chạy <code className="text-cream">Chay-App.bat</code>
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Không cần xếp hàng chờ tài nguyên máy chủ
+                    <span className="text-lime">&bull;</span> Không xếp hàng cloud; cookies &amp; Gemini key lưu local
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Dữ liệu và API key cá nhân lưu trữ trực tiếp trên máy bạn
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="text-lime">&bull;</span> Phù hợp cho creator làm video số lượng lớn
+                    <span className="text-lime">&bull;</span> Trừ phút theo độ dài video (làm tròn lên, tối thiểu 1)
                   </li>
                 </ul>
               </div>
@@ -584,11 +574,11 @@ export default function HomePage() {
               [ BẢNG GIÁ ]
             </span>
             <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-cream font-sans mt-1">
-              Bảng Giá Nạp Credit Minh Bạch
+              Bảng Giá Theo Phút
             </h2>
           </div>
           <span className="font-mono text-xs text-muted">
-            THANH TOÁN TỰ ĐỘNG VIETQR PAYOS
+            THANH TOÁN VIETQR PAYOS
           </span>
         </div>
 
@@ -598,76 +588,91 @@ export default function HomePage() {
             <span className="flex h-3 w-3 rounded-full bg-lime shadow-[0_0_8px_#C5F26E]" />
             <div>
               <div className="font-mono text-xs uppercase font-bold text-cream">
-                QUY TẮC NẠP: 1 CREDIT = 1 VIDEO XỬ LÝ HOÀN CHỈNH
+                QUY TẮC: 1 CREDIT = 1 PHÚT VIDEO NGUỒN
               </div>
               <div className="text-xs text-muted font-sans mt-0.5">
-                Bản Web hỗ trợ video tối đa 180 giây. Hệ thống chỉ trừ credit khi video hoàn thành thành công.
+                Làm tròn lên theo phút (tối thiểu 1). Tài khoản mới tặng 10 phút. Chỉ trừ khi job hoàn thành trên App.
               </div>
             </div>
           </div>
           <span className="font-mono text-[10px] uppercase tracking-wider text-lime bg-lime/10 px-3 py-1 rounded-full border border-lime/20 whitespace-nowrap">
-            Không Rủi Ro &middot; Lỗi Hoàn Lại
+            Chạy trên máy bạn
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
           {/* Trial */}
           <div className="rounded-3xl card-spotlight p-7 space-y-6 flex flex-col justify-between">
             <div className="space-y-4">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-muted">TIER 01 // DÙNG THỬ</span>
+              <span className="font-mono text-[10px] uppercase tracking-widest text-muted">TIER 01 // FREE</span>
               <div className="text-3xl font-mono font-bold text-cream">0 đ</div>
-              <div className="font-mono text-xs text-lime">1 VIDEO TRẢI NGHIỆM</div>
+              <div className="font-mono text-xs text-lime">10 PHÚT MIỄN PHÍ</div>
               <p className="text-xs text-muted leading-relaxed font-normal">
-                Tự động tặng khi đăng ký tài khoản mới. Trải nghiệm đầy đủ quy trình dịch lẻ.
+                Tặng khi đăng ký. Dùng trên Windows App với cùng tài khoản.
               </p>
             </div>
             <button
               onClick={() => openAuthModal("register")}
               className="w-full rounded-full glow-dark-btn py-3 font-mono text-xs font-bold uppercase tracking-wider text-cream transition-colors"
             >
-              Đăng Ký Nhận 1 Free
+              Đăng Ký — 10 Phút
             </button>
           </div>
 
-          {/* 50k - Featured */}
+          {/* 50k */}
           <div className="rounded-3xl card-featured-glow p-7 space-y-6 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-widest text-lime font-bold">TIER 02 // PHỔ THÔNG</span>
-                <span className="font-mono text-[9px] uppercase tracking-widest bg-lime text-background px-2.5 py-0.5 rounded-full font-bold shadow-[0_0_10px_#C5F26E]">PHỔ BIẾN</span>
+                <span className="font-mono text-[10px] uppercase tracking-widest text-lime font-bold">TIER 02</span>
+                <span className="font-mono text-[9px] uppercase tracking-widest bg-lime text-background px-2.5 py-0.5 rounded-full font-bold">PHỔ BIẾN</span>
               </div>
               <div className="text-3xl font-mono font-bold text-cream">50.000 đ</div>
-              <div className="font-mono text-xs text-lime font-semibold">20 CREDITS (2.500 đ / CLIP)</div>
+              <div className="font-mono text-xs text-lime font-semibold">30 PHÚT (~1.667đ/phút)</div>
               <p className="text-xs text-muted leading-relaxed font-normal">
-                Lựa chọn tiêu chuẩn để dịch lẻ các video viral Douyin hàng tuần.
+                Gói khám phá cho creator làm clip ngắn hàng tuần.
               </p>
             </div>
             <button
               onClick={() => (isLoggedIn ? openPayOSModal() : openAuthModal("login"))}
-              className="w-full rounded-full bg-lime hover:bg-lime-hover py-3 font-mono text-xs font-bold uppercase tracking-wider text-background glow-lime glow-lime-hover transition-all"
+              className="w-full rounded-full bg-lime hover:bg-lime-hover py-3 font-mono text-xs font-bold uppercase tracking-wider text-background glow-lime transition-all"
             >
-              Nạp gói 50.000 đ
+              Nạp 50.000 đ
             </button>
           </div>
 
           {/* 100k */}
           <div className="rounded-3xl card-spotlight p-7 space-y-6 flex flex-col justify-between border border-line/70 hover:border-lime/40">
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-widest text-muted font-bold">TIER 03 // TIẾT KIỆM</span>
-                <span className="font-mono text-[9px] uppercase tracking-widest bg-evergreen text-lime px-2.5 py-0.5 rounded-full border border-lime/30 font-bold">TIẾT KIỆM 20%</span>
-              </div>
+              <span className="font-mono text-[10px] uppercase tracking-widest text-muted font-bold">TIER 03</span>
               <div className="text-3xl font-mono font-bold text-cream">100.000 đ</div>
-              <div className="font-mono text-xs text-lime font-bold">50 CREDITS (2.000 đ / CLIP)</div>
+              <div className="font-mono text-xs text-lime font-bold">70 PHÚT (~1.429đ/phút)</div>
               <p className="text-xs text-muted leading-relaxed font-normal">
-                Giá tốt nhất dành cho các creator làm video Reels, Shorts số lượng lớn.
+                Tiết kiệm hơn cho creator xuất bản đều đặn.
               </p>
             </div>
             <button
               onClick={() => (isLoggedIn ? openPayOSModal() : openAuthModal("login"))}
               className="w-full rounded-full glow-dark-btn py-3 font-mono text-xs font-bold uppercase tracking-wider text-cream transition-colors"
             >
-              Nạp gói 100.000 đ
+              Nạp 100.000 đ
+            </button>
+          </div>
+
+          {/* 200k */}
+          <div className="rounded-3xl card-spotlight p-7 space-y-6 flex flex-col justify-between border border-line/70 hover:border-lime/40">
+            <div className="space-y-4">
+              <span className="font-mono text-[10px] uppercase tracking-widest text-muted font-bold">TIER 04 // PRO</span>
+              <div className="text-3xl font-mono font-bold text-cream">200.000 đ</div>
+              <div className="font-mono text-xs text-lime font-bold">160 PHÚT (1.250đ/phút)</div>
+              <p className="text-xs text-muted leading-relaxed font-normal">
+                Giá tốt nhất theo phút cho volume cao.
+              </p>
+            </div>
+            <button
+              onClick={() => (isLoggedIn ? openPayOSModal() : openAuthModal("login"))}
+              className="w-full rounded-full glow-dark-btn py-3 font-mono text-xs font-bold uppercase tracking-wider text-cream transition-colors"
+            >
+              Nạp 200.000 đ
             </button>
           </div>
         </div>

@@ -10,7 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
     WHISPER_COMPUTE_TYPE=int8 \
     WHISPER_BEAM_SIZE=1 \
     WHISPER_DEVICE=cpu \
-    DOUYIN_CLOUD_LIGHT=1
+    DOUYIN_CLOUD_LIGHT=1 \
+    WEB_PIPELINE_ENABLED=0
 
 # Install FFmpeg and system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

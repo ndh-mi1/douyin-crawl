@@ -6,16 +6,16 @@
 
 ## PROJECT PURPOSE
 
-Build a Windows tool and Web application that **ingests Douyin** (channel/account/video URLs), then produces a **high-quality** Vietnamese-subtitled and dubbed MP4.
+Build a **Windows App** (primary runtime) that ingests Douyin and produces high-quality Vietnamese-subtitled/dubbed MP4, plus a **Web showroom** (landing, PayOS top-up, App download). Cloud does **not** run the heavy pipeline.
 
-MVP path:
+MVP path (on customer PC):
 
 ```text
 Douyin Source → local video
   → Chinese ASR → Vietnamese translation → Vietnamese TTS → Vietnamese subtitles → final MP4
 ```
 
-Local files and direct CDN URLs remain supported inputs; they do **not** replace Douyin ingestion.
+Billing: **1 credit = 1 minute** of source video (ceil, min 1); new accounts get **10 free minutes**.
 
 ### Product priorities (source of truth)
 
@@ -39,6 +39,7 @@ Demucs keep-music is **opt-in only** (user decision 2026-08-28): its bed sounded
 | Web UI | **100% Next.js App Router** — Landing `/` (Live Demo video 9:16 + Tech Specs + PayOS Pricing); `/dich-le` = Workspace dịch lẻ; `/kenh` = Quản lý thẻ kênh; `/kho-video` = Kho video thành phẩm; `/terms`, `/privacy`, `/refund` |
 | Pipeline Core | **Dịch Lẻ là Golden Baseline bất biến**: Toàn bộ luồng xử lý video (che sub kéo thả, sub tự động căn giữa thanh mờ, capsule badge, ducking 22%) đã được kiểm chứng chuẩn chỉ; mọi tính năng mở rộng (kênh, batch, scheduler) kế thừa trực tiếp từ đây |
 | Packaging | **Portable Windows App**: `dist/douyintrans-App-Windows.zip` (~205.8 MB) kèm `bin/ffmpeg.exe`, `.pyc` bảo mật, và `Chay-App.bat` tự động kiểm tra/cài đặt `requirements.txt` khi thiếu |
+| Runtime | **App-only pipeline** (2026-09-26): Web = showroom + nạp phút + tải App; cloud `WEB_PIPELINE_ENABLED=0`. Billing **1 credit = 1 phút** (free 10; gói 30/70/160) |
 | Startup Clean | **Tắt auto-cào khi mở app**: `FEED_SCHEDULER_ENABLED = False`, xóa bỏ `_feed_scheduler_startup` khỏi FastAPI, giải phóng 100% tài nguyên máy |
 | Review Gate | **Xóa bỏ hoàn toàn `pause_for_review`**: Pipeline chạy 1 mạch 100% tới `done`, không bị dừng ở trạng thái `waiting_review` |
 | Subtitles | **Căn giữa thanh mờ**: Tự động tính toán tọa độ `MarginV` theo `cover_top` và `cover_bottom` để phụ đề tiếng Việt luôn nằm chính giữa dải mờ che sub Trung |

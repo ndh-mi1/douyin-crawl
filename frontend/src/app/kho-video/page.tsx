@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import BrandLogo from "@/components/BrandLogo";
+import AppOnlyBanner from "@/components/AppOnlyBanner";
 import { ChannelItem, LibraryItem } from "@/types";
 import {
   Film,
@@ -206,6 +207,7 @@ function KhoVideoContent() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 space-y-8">
+      <AppOnlyBanner />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-line pb-6">
         <div>

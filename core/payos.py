@@ -36,17 +36,24 @@ _orders_lock = threading.Lock()
 CREDIT_PACKAGES: dict[str, dict[str, Any]] = {
     "pkg_50k": {
         "id": "pkg_50k",
-        "name": "Gói Khám Phá (20 Clip)",
+        "name": "Gói Khám Phá (30 phút)",
         "amount": 50000,
-        "credits": 20,
-        "desc": "Mua 20 clip dich",
+        "credits": 30,
+        "desc": "30 phút xử lý video trên App",
     },
     "pkg_100k": {
         "id": "pkg_100k",
-        "name": "Gói Tiết Kiệm (50 Clip)",
+        "name": "Gói Tiết Kiệm (70 phút)",
         "amount": 100000,
-        "credits": 50,
-        "desc": "Mua 50 clip dich",
+        "credits": 70,
+        "desc": "70 phút xử lý video trên App",
+    },
+    "pkg_200k": {
+        "id": "pkg_200k",
+        "name": "Gói Pro (160 phút)",
+        "amount": 200000,
+        "credits": 160,
+        "desc": "160 phút xử lý video trên App",
     },
 }
 
@@ -241,7 +248,7 @@ def handle_webhook_payment(
         _save_orders_locked(orders)
 
     logger.info("PayOS order %s paid successfully! Added %d credits to %s", order_code, credits_to_add, account_id)
-    return True, f"Cộng thành công {credits_to_add} credit cho tài khoản {account_id}"
+    return True, f"Cộng thành công {credits_to_add} phút cho tài khoản {account_id}"
 
 
 def get_order_status(order_code: int | str) -> dict[str, Any]:

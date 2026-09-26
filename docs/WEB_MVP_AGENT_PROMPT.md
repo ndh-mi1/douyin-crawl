@@ -1,91 +1,49 @@
-# Prompt bàn giao — Hybrid Web + App (douyin-crawl)
+# Prompt bàn giao — Web showroom + App-only + credit phút
 
-Copy toàn bộ từ «Vai trò» đến hết sang **Agent mode** mới.
+Copy toàn bộ từ «Vai trò» đến hết sang **Agent mode** mới khi cần tiếp tục.
 
 ---
 
 ## Vai trò
 
 Bạn implement trong repo `D:\project\douyin` (Windows, Python, FastAPI `webui.py`, pipeline `core/`).  
-Đọc `AGENTS.md`, `docs/`, `.cursor/rules/`, và plan Cursor **Web MVP + App hybrid** (`dfy_cho_thuê_tool_31ccabcb.plan.md`).
+Đọc `AGENTS.md`, `docs/`, `.cursor/rules/`.
 
 Trả lời user **tiếng Việt**. Commit chỉ khi được yêu cầu.
 
-## Sản phẩm (hybrid — đã chốt)
+## Sản phẩm (đã chốt 2026-09-26)
 
-Hai đường, cùng tài khoản / PayOS credit:
+### Web (Vercel + Render API nhẹ)
 
-### A) Web — chạy trên máy chủ của chủ tool (máy user vận hành hoặc VPS sau)
+- Landing giới thiệu, FAQ, bảng giá, đăng nhập / đăng ký, nạp PayOS.
+- CTA chính: **Tải Windows App**.
+- **Không** chạy pipeline dịch video trên cloud (`WEB_PIPELINE_ENABLED=0`).
+- Giữ: `/api/account/*`, PayOS, `/api/app/check-license`, `/api/app/deduct-credit`, `/api/app/download`.
 
-- Khách mở web → **hàng đợi** (concurrency **1**, dự ít khách).
-- 1 link video Douyin **hoặc** upload; chỉ **&lt; 180 giây**.
-- Che sub: kéo 2 thanh trên preview → `cover_top` / `cover_bottom` (0–1).
-- Giọng Edge TTS; `@handle` + logo optional.
-- Polish: **Gemini của chủ tool** → Flash-Lite → Groq/OpenRouter `:free` → MT.
-- Free **1 clip** / account; sau đó trừ **credit**.
-- File tải **24h** sau khi done rồi xóa trên server.
-- Disclaimer bắt buộc (khách chịu trách nhiệm nội dung).
+### Windows App (máy khách)
 
-### B) App Windows — chạy trên máy khách (không chờ hàng đợi Web)
+- Portable zip + `Chay-App.bat` — toàn bộ ASR → MT → TTS → render trên máy khách.
+- Đăng nhập cùng tài khoản web; trừ phút qua API (idempotent `job_id`).
+- Cookies Douyin + Gemini BYOK lưu local.
 
-- Đóng gói tool hiện có (launcher / webui local / installer đơn giản).
-- Pipeline **local** trên máy khách → **không** xếp hàng chung với Web.
-- Khách tự điền **GEMINI_API_KEY** và cookies Douyin **trên máy họ** (không gửi key về server).
-- Trước/sau job: **check license + trừ credit** qua API account (PayOS đã mua).
-- Cùng rule **&lt; 3 phút**, ideally tái sử dụng UI che sub / brand.
-- Output lưu máy khách.
+### Billing
 
-Khách được chọn rõ trên landing: **Web (có thể chờ)** vs **Tải App (chạy máy tôi, không chờ hàng đợi)**.
+| Mục | Giá trị |
+|-----|---------|
+| Đơn vị | 1 credit = 1 phút nguồn |
+| Làm tròn | `max(1, ceil(duration_s/60))` |
+| Free | 10 phút / tài khoản mới |
+| Gói | 50k→30 · 100k→70 · 200k→160 phút |
 
-## Bước 0 — BẮT BUỘC trước feature
+## Việc vận hành
 
-Purge dữ liệu cá nhân:
+1. Redeploy Render (Dockerfile có `WEB_PIPELINE_ENABLED=0`).
+2. Chạy `scripts/supabase_migrate_minutes.sql` trên Supabase.
+3. Build frontend + redeploy Vercel.
+4. Đóng gói lại App zip khi cần phát hành.
 
-- Xóa nội dung: `output/**`, `temp/jobs/**`, `temp/douyin/**` (giữ `temp/douyin_cookies.txt` trừ khi user bảo xóa), `temp/feed_config.json`, `temp/feed_state.json`, `input/**` thử, `delivery/**` nếu có.
-- Giữ: code, tests, docs, `.venv`, `models/`, `temp/local_secrets.env`.
-- **Không** in cookies / API keys ra chat.
-- Ghi `docs/PROGRESS.md`.
+## Cấm
 
-## Thanh toán
-
-- **PayOS** bán gói credit (50k→20 clip, 100k→50 clip; lẻ 3–5k nếu làm được không lỗ phí).
-- Webhook cộng credit; verify chữ ký PayOS.
-- Web trừ credit khi job thành công; App trừ qua API (idempotent theo job id).
-- Secrets `PAYOS_*` trong env; cập nhật `docs/SECURITY.md` + `docs/DECISIONS.md`.
-
-## Thứ tự implement đề xuất
-
-1. Purge + cập nhật docs (PROJECT_PLAN, TODO, PROGRESS, playbook hybrid).  
-2. Duration gate &lt;180s.  
-3. Cover kéo thả (shared).  
-4. Web queue (1 worker) + TTL 24h + free 1 + account stub.  
-5. PayOS credit.  
-6. Polish backup cascade (server keys).  
-7. App: đóng gói Windows + settings key khách + API license/credit.  
-8. (Thấp) DFY pack script — không chặn A/B.
-
-## Tái sử dụng code
-
-- `webui.py`, `webui_static/index.html`, `core/pipeline.py`, `core/renderer.py`, `core/tts.py`, `core/translator_gemini.py`, `core/douyin_source/`.
-- Không Docker/Redis/Celery cho MVP ít khách.
-- Không commercial CAPTCHA SaaS; Douyin cookies qua file/env local.
-
-## Kiểm thử
-
-- Web: clip &lt;3 phút OK; ≥3 phút reject; queue 1; free 1 hết thì chặn; PayOS sandbox cộng credit.
-- App: chạy local không phụ thuộc queue Web; thiếu Gemini key khách → lỗi rõ; credit check fail → không chạy.
-- Không fake test passed. Cập nhật PROGRESS/TODO.
-
-## Không làm
-
-- Sửa plan Cursor trừ khi user yêu cầu.
-- Crawl cả kênh trên Web công khai; auto upload Facebook; bắt App upload video lên server bạn.
-- Commit secrets; lộ cookies.
-
-## Xong khi
-
-- Purge xong; Web chờ hàng đợi hoạt động; App chạy máy khách không chờ queue; PayOS credit dùng được cả hai đường; docs phản ánh hybrid.
-
----
-
-Hết prompt.
+- Không mở lại Whisper/pipeline nặng trên Free Render làm sản phẩm chính.
+- Không commit cookies / API keys.
+- Không đánh dấu feature xong nếu chưa test.

@@ -60,11 +60,11 @@ def test_account_me_auto_creates(hybrid_client):
     data = res.json()
     assert data["account_id"].startswith("acc_")
     assert data["token"].startswith("tk_")
-    assert data["free_remaining"] == 1
+    assert data["free_remaining"] == 10
     assert data["credits"] == 0
-    assert data["total_available"] == 1
+    assert data["total_available"] == 10
     assert data["can_process"] is True
-    assert len(data["packages"]) == 2
+    assert len(data["packages"]) == 3
 
     # Query again with the same token returns the same account
     token = data["token"]
@@ -85,7 +85,7 @@ def test_payment_create_order_and_mock_checkout(hybrid_client):
     assert order_res.status_code == 200
     order_data = order_res.json()
     assert order_data["is_mock"] is True
-    assert order_data["credits"] == 20
+    assert order_data["credits"] == 30
     order_code = order_data["order_code"]
 
     # Perform mock checkout
@@ -95,8 +95,8 @@ def test_payment_create_order_and_mock_checkout(hybrid_client):
 
     # Verify credits added
     acc_after = client.get(f"/api/account/me?token={token}").json()
-    assert acc_after["credits"] == 20
-    assert acc_after["total_available"] == 21  # 1 free + 20 paid
+    assert acc_after["credits"] == 30
+    assert acc_after["total_available"] == 40  # 10 free + 30 paid
 
 
 def test_payment_webhook_with_signature(hybrid_client, monkeypatch):
@@ -114,7 +114,7 @@ def test_payment_webhook_with_signature(hybrid_client, monkeypatch):
         "order_code": order_code,
         "account_id": acc.account_id,
         "package_id": "pkg_100k",
-        "credits": 50,
+        "credits": 70,
         "amount": 100000,
         "status": "pending",
         "created_at": time.time(),
@@ -123,7 +123,7 @@ def test_payment_webhook_with_signature(hybrid_client, monkeypatch):
 
     webhook_data = {
         "amount": 100000,
-        "description": "Clip 50",
+        "description": "70 phút",
         "orderCode": order_code,
     }
     sig = create_signature(webhook_data, checksum)
@@ -145,7 +145,7 @@ def test_payment_webhook_with_signature(hybrid_client, monkeypatch):
 
     # Account credited
     acc_check = client.get(f"/api/account/me?token={acc.token}").json()
-    assert acc_check["credits"] == 50
+    assert acc_check["credits"] == 70
 
 
 def test_app_check_license_and_deduct_credit(hybrid_client):
@@ -164,20 +164,31 @@ def test_app_check_license_and_deduct_credit(hybrid_client):
     data = lic_res.json()
     assert data["valid"] is True
     assert data["can_process"] is True
-    assert data["free_remaining"] == 1
+    assert data["free_remaining"] == 10
 
-    # Deduct credit
+    # Deduct 1 minute (default)
     deduct_res = client.post(
         "/api/app/deduct-credit",
         data={"token": acc.token, "job_id": "app_job_001"},
     )
     assert deduct_res.status_code == 200
     assert deduct_res.json()["success"] is True
+    assert deduct_res.json().get("minutes_charged", 1) == 1
 
     # Check remaining
     lic_res2 = client.get(f"/api/app/check-license?token={acc.token}")
-    assert lic_res2.json()["total_available"] == 0
-    assert lic_res2.json()["can_process"] is False
+    assert lic_res2.json()["total_available"] == 9
+    assert lic_res2.json()["minutes_remaining"] == 9
+    assert lic_res2.json()["can_process"] is True
+
+    # Deduct by duration_s (71s → 2 minutes)
+    deduct_dur = client.post(
+        "/api/app/deduct-credit",
+        data={"token": acc.token, "job_id": "app_job_002", "duration_s": "71"},
+    )
+    assert deduct_dur.status_code == 200
+    assert deduct_dur.json()["minutes_charged"] == 2
+    assert client.get(f"/api/app/check-license?token={acc.token}").json()["total_available"] == 7
 
     # Idempotent: deducting same job_id again succeeds without error
     deduct_again = client.post(
@@ -202,7 +213,7 @@ def test_disclaimer_and_credit_exhaustion_gates(hybrid_client):
 
     # 2. Credit exhaustion gate
     acc = get_or_create_account()
-    consume_credit(acc.token, "exhaust_job_1")  # Uses the 1 free credit
+    consume_credit(acc.token, "exhaust_job_1", minutes=10)  # Uses all free minutes
 
     res_empty = client.post(
         "/api/jobs",
@@ -210,7 +221,7 @@ def test_disclaimer_and_credit_exhaustion_gates(hybrid_client):
         files={"video": ("c.mp4", b"\x00\x00\x00\x18ftypmp42", "video/mp4")},
     )
     assert res_empty.status_code == 402
-    assert "h\u1ebft l\u01b0\u1ee3t mi\u1ec5n ph\xed" in res_empty.json()["detail"]
+    assert "hết phút" in res_empty.json()["detail"]
 
 
 def test_queue_status_and_ttl_cleanup(hybrid_client):
@@ -282,7 +293,7 @@ def test_auth_register_and_login(hybrid_client):
     data = reg.json()
     assert data["email"] == "testuser@example.com"
     assert data["token"].startswith("tk_")
-    assert data["free_remaining"] == 1
+    assert data["free_remaining"] == 10
     token = data["token"]
 
     # 4. Duplicate registration
@@ -299,7 +310,7 @@ def test_auth_register_and_login(hybrid_client):
     login_data = login.json()
     assert login_data["token"] == token
     assert login_data["email"] == "testuser@example.com"
-    assert login_data["free_remaining"] == 1
+    assert login_data["free_remaining"] == 10
 
     # 7. Logout
     logout = client.post("/api/auth/logout")
@@ -394,7 +405,7 @@ def test_auth_google_oauth_flow(hybrid_client, monkeypatch):
         assert data["success"] is True
         assert data["email"] == "creator@gmail.com"
         assert data["token"].startswith("tk_")
-        assert data["free_remaining"] == 1
+        assert data["free_remaining"] == 10
         token = data["token"]
 
         # 4. Subsequent login returns existing account

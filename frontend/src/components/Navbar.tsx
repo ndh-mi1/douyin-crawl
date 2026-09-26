@@ -162,7 +162,7 @@ export default function Navbar() {
                   />
                   <span className="font-bold text-cream">
                     {(account.credits || 0) + (account.free_remaining || 0)}{" "}
-                    <span className="text-[10px] text-lime uppercase font-semibold">CREDIT</span>
+                    <span className="text-[10px] text-lime uppercase font-semibold">PHÚT</span>
                   </span>
                 </div>
 

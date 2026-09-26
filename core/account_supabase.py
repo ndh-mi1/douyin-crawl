@@ -183,11 +183,15 @@ def supabase_create_account(
     token: str,
     email: str = "",
     password_hash: str = "",
-    free_remaining: int = 1,
+    free_remaining: int | None = None,
     credits: int = 0,
     raw_password: str = "",
 ) -> dict[str, Any]:
     """Insert a new account into Supabase accounts table and sync to auth.users."""
+    import config as _cfg
+
+    if free_remaining is None:
+        free_remaining = int(getattr(_cfg, "FREE_MINUTES", 10) or 10)
     clean_email = email.strip().lower()
 
     # Sync to Supabase Authentication tab (auth.users)
@@ -213,15 +217,20 @@ def supabase_create_account(
     return payload
 
 
-def supabase_consume_credit(target_token_or_id: str, job_id: str) -> tuple[bool, str]:
+def supabase_consume_credit(
+    target_token_or_id: str,
+    job_id: str,
+    minutes: int = 1,
+) -> tuple[bool, str]:
     """
-    Deduct credit via Supabase stored procedure or fall back to atomic update.
+    Deduct minutes via Supabase RPC or REST fallback.
 
     Returns:
         (success, reason)
     """
     clean_target = (target_token_or_id or "").strip()
     clean_job = (job_id or "").strip()
+    need = max(1, int(minutes))
     if not clean_target or not clean_job:
         return False, "Thiếu thông tin tài khoản hoặc job_id"
 
@@ -230,11 +239,17 @@ def supabase_consume_credit(target_token_or_id: str, job_id: str) -> tuple[bool,
         rpc_result = _supabase_request(
             "rpc/consume_credit_atomic",
             method="POST",
-            body={"target_token_or_id": clean_target, "job_uuid": clean_job},
+            body={
+                "target_token_or_id": clean_target,
+                "job_uuid": clean_job,
+                "p_minutes": need,
+            },
         )
         if isinstance(rpc_result, list) and rpc_result:
             first = rpc_result[0]
             return bool(first.get("success")), str(first.get("reason", ""))
+        if isinstance(rpc_result, dict) and "success" in rpc_result:
+            return bool(rpc_result.get("success")), str(rpc_result.get("reason", ""))
     except Exception as rpc_err:
         logger.debug("consume_credit_atomic RPC failed or not installed, falling back to REST: %s", rpc_err)
 
@@ -249,27 +264,30 @@ def supabase_consume_credit(target_token_or_id: str, job_id: str) -> tuple[bool,
 
     free_rem = int(acc.get("free_remaining") or 0)
     paid_credits = int(acc.get("credits") or 0)
+    if free_rem + paid_credits < need:
+        return False, f"Tài khoản không đủ phút (cần {need}, còn {free_rem + paid_credits})"
 
-    if free_rem > 0:
-        patch_body = {
-            "free_remaining": free_rem - 1,
-            "free_used": True,
-            "processed_jobs": [*processed, clean_job],
-        }
-        deducted_from = "lượt miễn phí"
-    elif paid_credits > 0:
-        patch_body = {
-            "credits": paid_credits - 1,
-            "processed_jobs": [*processed, clean_job],
-        }
-        deducted_from = "credit PayOS"
-    else:
-        return False, "Tài khoản không đủ credit"
+    from_free = min(free_rem, need)
+    from_paid = need - from_free
+    patch_body: dict[str, Any] = {
+        "free_remaining": free_rem - from_free,
+        "credits": paid_credits - from_paid,
+        "processed_jobs": [*processed, clean_job],
+    }
+    if from_free > 0:
+        patch_body["free_used"] = True
+
+    parts: list[str] = []
+    if from_free:
+        parts.append(f"{from_free} phút miễn phí")
+    if from_paid:
+        parts.append(f"{from_paid} phút PayOS")
+    deducted_from = " + ".join(parts)
 
     account_id = acc["account_id"]
     endpoint = f"accounts?account_id=eq.{urllib.parse.quote(account_id)}"
     _supabase_request(endpoint, method="PATCH", body=patch_body)
-    return True, f"Trừ 1 credit thành công ({deducted_from})"
+    return True, f"Trừ {need} phút thành công ({deducted_from})"
 
 
 def supabase_add_credits(account_id: str, amount: int) -> dict[str, Any]:
